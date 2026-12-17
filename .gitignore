@@ -34,3 +34,6 @@ Thumbs.db
 .vscode/*
 !.vscode/extensions.json
 !.vscode/settings.json
+
+# Local third-party skill reference library (1,400+ SVG trademarks)
+.agents/skills/logo-design/

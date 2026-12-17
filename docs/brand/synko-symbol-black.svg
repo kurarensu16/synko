@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">Synko symbol (black)</title>
+  <g id="symbol">
+    <path fill="#111111" d="M 214 28 L 80 28 L 40 68 L 40 118 L 82 160 L 120 122 L 80 122 L 80 66 L 176 66 Z"/>
+    <path fill="#111111" d="M 42 228 L 176 228 L 216 188 L 216 138 L 174 96 L 136 134 L 176 134 L 176 190 L 80 190 Z"/>
+  </g>
+</svg>

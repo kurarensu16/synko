@@ -47,6 +47,7 @@ import { ProjectTasksView } from './features/tasks/ProjectTasksView';
 import { TaskDetailDrawer } from './features/tasks/TaskDetailDrawer';
 import { formatConvexError } from './lib/format';
 import { useColorMode } from './theme/ColorModeContext';
+import { SynkoMark } from './components/icons/SynkoLogo';
 
 const PENDING_INVITE_KEY = 'synko.pendingInviteToken';
 const ACTIVE_ORG_KEY = 'synko.activeOrgId';
@@ -388,7 +389,7 @@ function AuthenticatedWorkbench() {
               setView({ kind: 'workspace-projects' });
             }}
           >
-            <Box w="10px" h="10px" borderRadius="2px" bg="accent.solid" flexShrink={0} />
+            <SynkoMark size={18} />
             <Text fontWeight="600" fontSize="14.5px" letterSpacing="-0.01em">
               Synko
             </Text>
