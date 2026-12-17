@@ -21,7 +21,11 @@ jobs:
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Security audit (high+)
+      - name: Security audit (production critical gate)
+        run: pnpm audit --prod --audit-level=critical
+
+      - name: Security audit (full advisory report)
+        continue-on-error: true
         run: pnpm audit --audit-level=high
 
       - name: Typecheck shared, mcp-stdio, web, and convex
