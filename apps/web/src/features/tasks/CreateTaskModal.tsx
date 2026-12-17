@@ -57,10 +57,11 @@ export function CreateTaskModal({
   onClose,
   onOpenTask,
 }: CreateTaskModalProps) {
-  const members = useQuery(
-    api.api.organizations.listMembers,
-    open ? { organizationId } : 'skip',
+  const projectMembersData = useQuery(
+    api.api.projects.listMembers,
+    open ? { organizationId, projectId } : 'skip',
   );
+  const members = projectMembersData?.members;
   const workspaceLabels = useQuery(
     api.api.tasks.listLabels,
     open ? { organizationId, projectId } : 'skip',

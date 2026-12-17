@@ -292,6 +292,7 @@ export function ProjectOverview({
           ) : null}
           <MemberPresenceStrip
             organizationId={organizationId}
+            projectId={projectId}
             lastUpdatedAt={lastActivityAt}
             canInvite={canInvite}
             onInviteClick={onInviteClick}

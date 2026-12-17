@@ -1027,8 +1027,14 @@ function AuthenticatedWorkbench() {
             <ProjectOverview
               organizationId={activeOrg.id}
               projectId={view.projectId}
-              canEdit={activeOrg.role === 'owner' || activeOrg.role === 'admin'}
-              canInvite={activeOrg.role === 'owner' || activeOrg.role === 'admin'}
+              canEdit={
+                (activeProject?.myRole ?? activeOrg.role) === 'owner' ||
+                (activeProject?.myRole ?? activeOrg.role) === 'admin'
+              }
+              canInvite={
+                (activeProject?.myRole ?? activeOrg.role) === 'owner' ||
+                (activeProject?.myRole ?? activeOrg.role) === 'admin'
+              }
               onOpenTask={(key) => setOpenTaskRef(key)}
               onOpenDocument={(docId) =>
                 setView({ kind: 'project', projectId: view.projectId, tab: 'documents', docId })
@@ -1039,9 +1045,11 @@ function AuthenticatedWorkbench() {
               onOpenBoardForMilestone={(milestoneId) =>
                 setView({ kind: 'project', projectId: view.projectId, tab: 'tasks', milestoneId })
               }
-              onInviteClick={() =>
-                setView({ kind: 'workspace-settings', section: 'members' })
-              }
+              onInviteClick={() => {
+                document
+                  .getElementById('project-members')
+                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+              }}
               onNavigateTab={(tab) => setView({ kind: 'project', projectId: view.projectId, tab })}
             />
           ) : view.tab === 'tasks' ? (
@@ -1049,13 +1057,21 @@ function AuthenticatedWorkbench() {
               organizationId={activeOrg.id}
               projectId={view.projectId}
               projectKey={activeProject?.key}
-              canInvite={activeOrg.role === 'owner' || activeOrg.role === 'admin'}
+              canInvite={
+                (activeProject?.myRole ?? activeOrg.role) === 'owner' ||
+                (activeProject?.myRole ?? activeOrg.role) === 'admin'
+              }
               initialCycleId={view.cycleId ?? null}
               initialMilestoneId={view.milestoneId ?? null}
               onOpenTask={(key) => setOpenTaskRef(key)}
-              onInviteClick={() =>
-                setView({ kind: 'workspace-settings', section: 'members' })
-              }
+              onInviteClick={() => {
+                setView({ kind: 'project', projectId: view.projectId, tab: 'overview' });
+                setTimeout(() => {
+                  document
+                    .getElementById('project-members')
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }, 120);
+              }}
               createOpen={createTaskOpen}
               onOpenCreate={() => setCreateTaskOpen(true)}
               onCloseCreate={() => setCreateTaskOpen(false)}
@@ -1065,11 +1081,19 @@ function AuthenticatedWorkbench() {
               organizationId={activeOrg.id}
               projectId={view.projectId}
               projectKey={activeProject?.key}
-              canInvite={activeOrg.role === 'owner' || activeOrg.role === 'admin'}
-              onOpenTask={(key) => setOpenTaskRef(key)}
-              onInviteClick={() =>
-                setView({ kind: 'workspace-settings', section: 'members' })
+              canInvite={
+                (activeProject?.myRole ?? activeOrg.role) === 'owner' ||
+                (activeProject?.myRole ?? activeOrg.role) === 'admin'
               }
+              onOpenTask={(key) => setOpenTaskRef(key)}
+              onInviteClick={() => {
+                setView({ kind: 'project', projectId: view.projectId, tab: 'overview' });
+                setTimeout(() => {
+                  document
+                    .getElementById('project-members')
+                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }, 120);
+              }}
             />
           ) : view.tab === 'drafts' ? (
             <AgentDraftsView
@@ -1084,7 +1108,10 @@ function AuthenticatedWorkbench() {
             <ProjectPlanningView
               organizationId={activeOrg.id}
               projectId={view.projectId}
-              canDelete={activeOrg.role === 'owner' || activeOrg.role === 'admin'}
+              canDelete={
+                (activeProject?.myRole ?? activeOrg.role) === 'owner' ||
+                (activeProject?.myRole ?? activeOrg.role) === 'admin'
+              }
               onOpenBoardForCycle={(cycleId) =>
                 setView({ kind: 'project', projectId: view.projectId, tab: 'tasks', cycleId })
               }
@@ -1096,7 +1123,10 @@ function AuthenticatedWorkbench() {
             <ProjectDocumentsView
               organizationId={activeOrg.id}
               projectId={view.projectId}
-              canDelete={activeOrg.role === 'owner' || activeOrg.role === 'admin'}
+              canDelete={
+                (activeProject?.myRole ?? activeOrg.role) === 'owner' ||
+                (activeProject?.myRole ?? activeOrg.role) === 'admin'
+              }
               initialDocId={view.docId ?? null}
               onOpenTask={(key) => setOpenTaskRef(key)}
             />
@@ -1119,7 +1149,10 @@ function AuthenticatedWorkbench() {
       <TaskDetailDrawer
         organizationId={activeOrg.id}
         taskRef={openTaskRef}
-        canDelete={activeOrg.role === 'owner' || activeOrg.role === 'admin'}
+        canDelete={
+          (activeProject?.myRole ?? activeOrg.role) === 'owner' ||
+          (activeProject?.myRole ?? activeOrg.role) === 'admin'
+        }
         onClose={() => setOpenTaskRef(null)}
         onOpenTask={(key) => setOpenTaskRef(key)}
         onOpenDocument={(projectId, docId) =>

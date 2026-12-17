@@ -7,6 +7,7 @@ import { formatRelativeTime } from '../lib/format';
 
 interface MemberPresenceStripProps {
   organizationId: Id<'organizations'>;
+  projectId?: Id<'projects'>;
   lastUpdatedAt?: number | null;
   canInvite?: boolean;
   onInviteClick?: () => void;
@@ -20,13 +21,34 @@ const AVATAR_TONES = [
 
 export function MemberPresenceStrip({
   organizationId,
+  projectId,
   lastUpdatedAt,
   canInvite = false,
   onInviteClick,
 }: MemberPresenceStripProps) {
-  const members = useQuery(api.api.organizations.listMembers, { organizationId });
-  const visible = (members ?? []).slice(0, 3);
-  const overflow = Math.max((members?.length ?? 0) - 3, 0);
+  const orgMembers = useQuery(
+    api.api.organizations.listMembers,
+    projectId ? 'skip' : { organizationId },
+  );
+  const projectMembersData = useQuery(
+    api.api.projects.listMembers,
+    projectId ? { organizationId, projectId } : 'skip',
+  );
+
+  const normalizedMembers = projectId
+    ? (projectMembersData?.members ?? []).map((m) => ({
+        key: m.userId,
+        displayName: m.displayName,
+        role: m.role,
+      }))
+    : (orgMembers ?? []).map((m) => ({
+        key: m.membershipId,
+        displayName: m.displayName,
+        role: m.role,
+      }));
+
+  const visible = normalizedMembers.slice(0, 3);
+  const overflow = Math.max(normalizedMembers.length - 3, 0);
 
   return (
     <HStack gap="10px" flexShrink={0}>
@@ -50,7 +72,7 @@ export function MemberPresenceStrip({
             const tone = AVATAR_TONES[idx % AVATAR_TONES.length]!;
             return (
               <Flex
-                key={m.membershipId}
+                key={m.key}
                 w="26px"
                 h="26px"
                 ml={idx > 0 ? '-7px' : '0'}
@@ -87,7 +109,11 @@ export function MemberPresenceStrip({
               fontFamily="mono"
               fontSize="10px"
               fontWeight="600"
-              title={`${overflow} more workspace members`}
+              title={
+                projectId
+                  ? `${overflow} more project members`
+                  : `${overflow} more workspace members`
+              }
             >
               +{overflow}
             </Flex>
@@ -102,7 +128,11 @@ export function MemberPresenceStrip({
           px="10px"
           variant="outline"
           onClick={onInviteClick}
-          title="Invite teammates to this workspace"
+          title={
+            projectId
+              ? 'Manage & invite project members'
+              : 'Invite teammates to this workspace'
+          }
         >
           <UserPlus size={13} />
           Invite
