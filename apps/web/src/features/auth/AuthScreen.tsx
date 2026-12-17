@@ -7,6 +7,7 @@ import { SECURITY_LIMITS } from '@synko/shared';
 import { useState, type FormEvent } from 'react';
 import { api } from '@convex/_generated/api';
 import { Moon, Sun } from '@phosphor-icons/react';
+import { SynkoMark } from '../../components/icons/SynkoLogo';
 import { useColorMode } from '../../theme/ColorModeContext';
 
 export function AuthScreen() {
@@ -99,7 +100,7 @@ export function AuthScreen() {
       >
         <Flex justify="space-between" align="center" mb="16px">
           <HStack gap="8px">
-            <Box w="9px" h="9px" borderRadius="2px" bg="accent.solid" />
+            <SynkoMark size={18} />
             <Text fontWeight="600" fontSize="14px" letterSpacing="-0.01em">
               Synko
             </Text>
