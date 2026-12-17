@@ -108,6 +108,7 @@ export function ProjectMembersCard({ organizationId, projectId }: ProjectMembers
 
   return (
     <Box
+      id="project-members"
       bg="bg.surface"
       border="1px solid"
       borderColor="border.subtle"

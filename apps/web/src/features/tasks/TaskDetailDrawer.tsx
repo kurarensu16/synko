@@ -73,7 +73,11 @@ export function TaskDetailDrawer({
     api.api.projects.listMilestones,
     detail ? { organizationId, projectId: detail.task.projectId } : 'skip',
   );
-  const members = useQuery(api.api.organizations.listMembers, { organizationId });
+  const projectMembersData = useQuery(
+    api.api.projects.listMembers,
+    detail ? { organizationId, projectId: detail.task.projectId } : 'skip',
+  );
+  const members = projectMembersData?.members;
 
   const createTask = useMutation(api.api.tasks.create);
   const updateTask = useMutation(api.api.tasks.update);

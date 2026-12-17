@@ -650,6 +650,7 @@ export function ProjectTasksView({
 
           <MemberPresenceStrip
             organizationId={organizationId}
+            projectId={projectId}
             lastUpdatedAt={lastUpdatedAt}
             canInvite={canInvite}
             onInviteClick={onInviteClick}

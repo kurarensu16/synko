@@ -102,6 +102,7 @@ export function ProjectCalendarView({
 
           <MemberPresenceStrip
             organizationId={organizationId}
+            projectId={projectId}
             lastUpdatedAt={lastUpdatedAt}
             canInvite={canInvite}
             onInviteClick={onInviteClick}
