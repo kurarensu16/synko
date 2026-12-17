@@ -16,7 +16,6 @@
     "mcp:stdio": "pnpm --filter @synko/mcp-stdio start"
   },
   "dependencies": {
-    "@auth/core": "^0.37.4",
     "@convex-dev/auth": "^2.1.0",
     "@convex-dev/rate-limiter": "^0.5.0",
     "@synko/shared": "workspace:*",
