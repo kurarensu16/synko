@@ -19,6 +19,7 @@ import { useMutation, useQuery } from 'convex/react';
 import { useEffect, useMemo, useState } from 'react';
 import { ActorBadge } from '../../components/ActorBadge';
 import { MemberPresenceStrip } from '../../components/MemberPresenceStrip';
+import { ProjectMembersCard } from './ProjectMembersCard';
 import { PriorityIcon } from '../../components/icons/PriorityIcon';
 import { StatusIcon } from '../../components/icons/StatusIcon';
 import {
@@ -1052,6 +1053,10 @@ export function ProjectOverview({
           </Box>
         </VStack>
       </Flex>
+
+      <Box mt="14px">
+        <ProjectMembersCard organizationId={organizationId} projectId={projectId} />
+      </Box>
     </Box>
   );
 }

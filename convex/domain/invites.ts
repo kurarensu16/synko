@@ -13,6 +13,8 @@ export async function createInviteDomain(
   serviceCtx: ServiceContext,
   input: {
     role: InviteRole;
+    projectId?: Id<'projects'>;
+    projectRole?: InviteRole;
     email?: string;
     expiresInDays?: number;
   },
@@ -20,7 +22,26 @@ export async function createInviteDomain(
   if (serviceCtx.actorType === 'agent') {
     throw appError('FORBIDDEN', 'MCP agents cannot create workspace invites.');
   }
-  assertPermission(serviceCtx, { minRole: 'admin' });
+
+  let targetProjectName: string | null = null;
+  let effectiveWorkspaceRole: InviteRole = input.role;
+  let effectiveProjectRole: InviteRole | undefined = undefined;
+
+  if (input.projectId) {
+    assertPermission(serviceCtx, { minRole: 'admin', projectId: input.projectId });
+    const project = assertOrgOwnership(
+      await ctx.db.get(input.projectId),
+      serviceCtx,
+      'Project',
+    );
+    targetProjectName = project.name;
+    // Project-scoped invites grant minimal workspace role ('viewer') so the invitee
+    // cannot see other private projects or create new workspace projects.
+    effectiveWorkspaceRole = 'viewer';
+    effectiveProjectRole = input.projectRole ?? input.role;
+  } else {
+    assertPermission(serviceCtx, { minRole: 'admin' });
+  }
 
   const days = Math.min(Math.max(Math.round(input.expiresInDays ?? 7), 1), 30);
   const expiresAt = Date.now() + days * 24 * 60 * 60 * 1000;
@@ -32,7 +53,9 @@ export async function createInviteDomain(
   const { rawToken, tokenPrefix, tokenHash } = await generateInviteToken();
   const inviteId = await ctx.db.insert('organizationInvites', {
     organizationId: serviceCtx.organizationId,
-    role: input.role,
+    role: effectiveWorkspaceRole,
+    ...(input.projectId ? { projectId: input.projectId } : {}),
+    ...(effectiveProjectRole ? { projectRole: effectiveProjectRole } : {}),
     ...(normalizedEmail ? { email: normalizedEmail } : {}),
     tokenPrefix,
     tokenHash,
@@ -41,16 +64,26 @@ export async function createInviteDomain(
   });
 
   await recordActivity(ctx, serviceCtx, {
-    action: 'organization.invite_created',
+    ...(input.projectId ? { projectId: input.projectId } : {}),
+    action: input.projectId ? 'project.invite_created' : 'organization.invite_created',
     entityType: 'organization_invite',
     entityId: inviteId,
-    metadata: { role: input.role, email: normalizedEmail ?? null, expiresAt },
+    metadata: {
+      role: effectiveProjectRole ?? effectiveWorkspaceRole,
+      projectId: input.projectId ?? null,
+      projectName: targetProjectName,
+      email: normalizedEmail ?? null,
+      expiresAt,
+    },
   });
 
   return {
     invite: {
       id: inviteId,
-      role: input.role,
+      role: effectiveWorkspaceRole,
+      projectId: input.projectId ?? null,
+      projectName: targetProjectName,
+      projectRole: effectiveProjectRole ?? null,
       email: normalizedEmail ?? null,
       tokenPrefix,
       expiresAt,
@@ -59,21 +92,35 @@ export async function createInviteDomain(
   };
 }
 
-export async function listInvitesDomain(ctx: QueryCtx, serviceCtx: ServiceContext) {
-  assertPermission(serviceCtx, { minRole: 'admin' });
+export async function listInvitesDomain(
+  ctx: QueryCtx,
+  serviceCtx: ServiceContext,
+  input?: { projectId?: Id<'projects'> },
+) {
+  if (input?.projectId) {
+    assertPermission(serviceCtx, { minRole: 'admin', projectId: input.projectId });
+    assertOrgOwnership(await ctx.db.get(input.projectId), serviceCtx, 'Project');
+  } else {
+    assertPermission(serviceCtx, { minRole: 'admin' });
+  }
 
-  const invites = await ctx.db
+  const rawInvites = await ctx.db
     .query('organizationInvites')
     .withIndex('by_org', (q) => q.eq('organizationId', serviceCtx.organizationId))
     .order('desc')
     .take(50);
 
+  const invites = input?.projectId
+    ? rawInvites.filter((inv) => inv.projectId === input.projectId)
+    : rawInvites;
+
   const now = Date.now();
   return await Promise.all(
     invites.map(async (inv) => {
-      const [creator, acceptor] = await Promise.all([
+      const [creator, acceptor, project] = await Promise.all([
         ctx.db.get(inv.createdBy),
         inv.acceptedBy ? ctx.db.get(inv.acceptedBy) : Promise.resolve(null),
+        inv.projectId ? ctx.db.get(inv.projectId) : Promise.resolve(null),
       ]);
       const status: 'active' | 'accepted' | 'revoked' | 'expired' = inv.acceptedAt
         ? 'accepted'
@@ -86,6 +133,9 @@ export async function listInvitesDomain(ctx: QueryCtx, serviceCtx: ServiceContex
       return {
         id: inv._id,
         role: inv.role,
+        projectId: inv.projectId ?? null,
+        projectName: project?.name ?? null,
+        projectRole: inv.projectRole ?? null,
         email: inv.email ?? null,
         tokenPrefix: inv.tokenPrefix,
         status,
@@ -107,12 +157,16 @@ export async function revokeInviteDomain(
   if (serviceCtx.actorType === 'agent') {
     throw appError('FORBIDDEN', 'MCP agents cannot revoke workspace invites.');
   }
-  assertPermission(serviceCtx, { minRole: 'admin' });
   const invite = assertOrgOwnership(
     await ctx.db.get(input.inviteId),
     serviceCtx,
     'Workspace invite',
   );
+  if (invite.projectId) {
+    assertPermission(serviceCtx, { minRole: 'admin', projectId: invite.projectId });
+  } else {
+    assertPermission(serviceCtx, { minRole: 'admin' });
+  }
 
   if (invite.acceptedAt) {
     throw appError('CONFLICT', 'This invite has already been accepted.');
@@ -163,21 +217,42 @@ export async function previewInviteForUserDomain(
     return { valid: false as const, reason: 'Workspace no longer exists.' };
   }
 
-  const existingMember = await ctx.db
-    .query('organizationMembers')
-    .withIndex('by_org_user', (q) =>
-      q.eq('organizationId', invite.organizationId).eq('userId', userId),
-    )
-    .unique();
+  const [existingMember, targetProject, existingProjectMember] = await Promise.all([
+    ctx.db
+      .query('organizationMembers')
+      .withIndex('by_org_user', (q) =>
+        q.eq('organizationId', invite.organizationId).eq('userId', userId),
+      )
+      .unique(),
+    invite.projectId ? ctx.db.get(invite.projectId) : Promise.resolve(null),
+    invite.projectId
+      ? ctx.db
+          .query('projectMembers')
+          .withIndex('by_project_user', (q) =>
+            q.eq('projectId', invite.projectId!).eq('userId', userId),
+          )
+          .unique()
+      : Promise.resolve(null),
+  ]);
+
+  if (invite.projectId && !targetProject) {
+    return { valid: false as const, reason: 'Target project no longer exists.' };
+  }
 
   return {
     valid: true as const,
     organizationId: org._id,
     organizationName: org.name,
-    role: invite.role,
+    role: invite.projectRole ?? invite.role,
+    projectId: targetProject?._id ?? null,
+    projectName: targetProject?.name ?? null,
+    projectKey: targetProject?.key ?? null,
+    projectRole: invite.projectRole ?? null,
     emailRestricted: invite.email ?? null,
     expiresAt: invite.expiresAt,
-    alreadyMember: Boolean(existingMember),
+    alreadyMember: invite.projectId
+      ? Boolean(existingProjectMember) || existingMember?.role === 'owner'
+      : Boolean(existingMember),
   };
 }
 
@@ -242,24 +317,60 @@ export async function acceptInviteForUserDomain(
     )
     .unique();
 
-  if (existingMember) {
+  const targetProject = invite.projectId ? await ctx.db.get(invite.projectId) : null;
+  if (invite.projectId && !targetProject) {
+    throw appError('NOT_FOUND', 'Target project no longer exists.');
+  }
+
+  // Workspace-wide invite: if already in workspace, return early without consuming invite
+  if (!invite.projectId && existingMember) {
     return {
       joined: false,
       alreadyMember: true,
       organizationId: org._id,
       organizationName: org.name,
+      projectId: null,
+      projectName: null,
       role: existingMember.role,
     };
   }
 
   const now = Date.now();
-  await ctx.db.insert('organizationMembers', {
-    organizationId: org._id,
-    profileId: profile._id,
-    userId,
-    role: invite.role,
-    joinedAt: now,
-  });
+  let effectiveOrgRole = existingMember?.role ?? invite.role;
+
+  if (!existingMember) {
+    await ctx.db.insert('organizationMembers', {
+      organizationId: org._id,
+      profileId: profile._id,
+      userId,
+      role: invite.projectId ? 'viewer' : invite.role,
+      joinedAt: now,
+    });
+    effectiveOrgRole = invite.projectId ? 'viewer' : invite.role;
+  }
+
+  if (invite.projectId && targetProject) {
+    const projectRole = invite.projectRole ?? invite.role;
+    const existingProjectMember = await ctx.db
+      .query('projectMembers')
+      .withIndex('by_project_user', (q) =>
+        q.eq('projectId', invite.projectId!).eq('userId', userId),
+      )
+      .unique();
+
+    if (existingProjectMember) {
+      await ctx.db.patch(existingProjectMember._id, { role: projectRole });
+    } else if (existingMember?.role !== 'owner') {
+      await ctx.db.insert('projectMembers', {
+        organizationId: org._id,
+        projectId: invite.projectId,
+        profileId: profile._id,
+        userId,
+        role: projectRole,
+        joinedAt: now,
+      });
+    }
+  }
 
   await ctx.db.patch(invite._id, {
     acceptedBy: profile._id,
@@ -272,14 +383,21 @@ export async function acceptInviteForUserDomain(
       userId,
       profileId: profile._id,
       organizationId: org._id,
-      role: invite.role,
+      role: effectiveOrgRole,
       actorType: 'user',
     },
     {
-      action: 'member.joined_via_invite',
-      entityType: 'organization_member',
+      ...(invite.projectId ? { projectId: invite.projectId } : {}),
+      action: invite.projectId
+        ? 'project.member_joined_via_invite'
+        : 'member.joined_via_invite',
+      entityType: invite.projectId ? 'project_member' : 'organization_member',
       entityId: profile._id,
-      metadata: { role: invite.role, invitePrefix: invite.tokenPrefix },
+      metadata: {
+        role: invite.projectRole ?? invite.role,
+        projectId: invite.projectId ?? null,
+        invitePrefix: invite.tokenPrefix,
+      },
     },
   );
 
@@ -288,7 +406,9 @@ export async function acceptInviteForUserDomain(
     alreadyMember: false,
     organizationId: org._id,
     organizationName: org.name,
-    role: invite.role,
+    projectId: targetProject?._id ?? null,
+    projectName: targetProject?.name ?? null,
+    role: invite.projectRole ?? invite.role,
   };
 }
 

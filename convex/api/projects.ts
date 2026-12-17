@@ -18,11 +18,19 @@ import {
   listProjectsDomain,
   updateProjectDomain,
 } from '../domain/projects';
+import {
+  addProjectMemberDomain,
+  listProjectMembersDomain,
+  removeProjectMemberDomain,
+  updateProjectMemberRoleDomain,
+} from '../domain/projectMembers';
 import { requireUserContext } from '../lib/context';
 import {
   cycleStatusValidator,
   milestoneStatusValidator,
+  projectRoleValidator,
   projectStatusValidator,
+  projectVisibilityValidator,
 } from '../lib/validators';
 
 export const list = query({
@@ -43,6 +51,7 @@ export const create = mutation({
     key: v.optional(v.string()),
     description: v.optional(v.string()),
     status: v.optional(v.union(v.literal('planning'), v.literal('active'), v.literal('on_hold'))),
+    visibility: v.optional(projectVisibilityValidator),
     startDate: v.optional(v.string()),
     targetDate: v.optional(v.string()),
   },
@@ -60,6 +69,7 @@ export const update = mutation({
     name: v.optional(v.string()),
     description: v.optional(v.string()),
     status: v.optional(projectStatusValidator),
+    visibility: v.optional(projectVisibilityValidator),
     startDate: v.optional(v.union(v.string(), v.null())),
     targetDate: v.optional(v.union(v.string(), v.null())),
   },
@@ -225,5 +235,65 @@ export const deleteCycle = mutation({
   handler: async (ctx, args) => {
     const serviceCtx = await requireUserContext(ctx, args.organizationId);
     return await deleteCycleDomain(ctx, serviceCtx, { cycleId: args.cycleId });
+  },
+});
+
+export const listMembers = query({
+  args: {
+    organizationId: v.optional(v.id('organizations')),
+    projectId: v.id('projects'),
+  },
+  handler: async (ctx, args) => {
+    const serviceCtx = await requireUserContext(ctx, args.organizationId);
+    return await listProjectMembersDomain(ctx, serviceCtx, args.projectId);
+  },
+});
+
+export const addMember = mutation({
+  args: {
+    organizationId: v.optional(v.id('organizations')),
+    projectId: v.id('projects'),
+    targetUserId: v.id('users'),
+    role: projectRoleValidator,
+  },
+  handler: async (ctx, args) => {
+    const serviceCtx = await requireUserContext(ctx, args.organizationId);
+    return await addProjectMemberDomain(ctx, serviceCtx, {
+      projectId: args.projectId,
+      targetUserId: args.targetUserId,
+      role: args.role,
+    });
+  },
+});
+
+export const updateMemberRole = mutation({
+  args: {
+    organizationId: v.optional(v.id('organizations')),
+    projectId: v.id('projects'),
+    targetUserId: v.id('users'),
+    newRole: projectRoleValidator,
+  },
+  handler: async (ctx, args) => {
+    const serviceCtx = await requireUserContext(ctx, args.organizationId);
+    return await updateProjectMemberRoleDomain(ctx, serviceCtx, {
+      projectId: args.projectId,
+      targetUserId: args.targetUserId,
+      newRole: args.newRole,
+    });
+  },
+});
+
+export const removeMember = mutation({
+  args: {
+    organizationId: v.optional(v.id('organizations')),
+    projectId: v.id('projects'),
+    targetUserId: v.id('users'),
+  },
+  handler: async (ctx, args) => {
+    const serviceCtx = await requireUserContext(ctx, args.organizationId);
+    return await removeProjectMemberDomain(ctx, serviceCtx, {
+      projectId: args.projectId,
+      targetUserId: args.targetUserId,
+    });
   },
 });

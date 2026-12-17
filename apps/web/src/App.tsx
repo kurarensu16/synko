@@ -1159,16 +1159,32 @@ function AuthenticatedWorkbench() {
             {invitePreview.valid ? (
               <VStack align="stretch" gap="12px">
                 <Text fontSize="16px" fontWeight="600">
-                  Workspace Invitation
+                  {invitePreview.projectName ? 'Project Invitation' : 'Workspace Invitation'}
                 </Text>
                 <Text fontSize="13.5px" color="fg.secondary" lineHeight="20px">
                   {invitePreview.alreadyMember ? (
                     <>
                       You are already a member of{' '}
                       <Text as="span" fontWeight="600" color="fg.default">
-                        {invitePreview.organizationName}
+                        {invitePreview.projectName ?? invitePreview.organizationName}
                       </Text>
                       .
+                    </>
+                  ) : invitePreview.projectName ? (
+                    <>
+                      You&rsquo;ve been invited to join project{' '}
+                      <Text as="span" fontWeight="600" color="fg.default">
+                        {invitePreview.projectName}
+                      </Text>{' '}
+                      in{' '}
+                      <Text as="span" fontWeight="500" color="fg.default">
+                        {invitePreview.organizationName}
+                      </Text>{' '}
+                      as{' '}
+                      <Text as="span" fontFamily="mono" color="accent.solid">
+                        {invitePreview.role}
+                      </Text>
+                      . Other private projects in this workspace remain hidden.
                     </>
                   ) : (
                     <>
@@ -1200,10 +1216,17 @@ function AuthenticatedWorkbench() {
                       color="#FFFFFF"
                       onClick={() => {
                         selectWorkspace(invitePreview.organizationId);
+                        if (invitePreview.projectId) {
+                          setView({
+                            kind: 'project',
+                            projectId: invitePreview.projectId,
+                            tab: 'overview',
+                          });
+                        }
                         clearPendingInvite();
                       }}
                     >
-                      Switch to Workspace
+                      {invitePreview.projectName ? 'Open Project' : 'Switch to Workspace'}
                     </Button>
                   ) : (
                     <Button
@@ -1217,17 +1240,28 @@ function AuthenticatedWorkbench() {
                         try {
                           const res = await acceptInvite({ rawToken: pendingInviteToken });
                           selectWorkspace(res.organizationId);
+                          if (res.projectId) {
+                            setView({
+                              kind: 'project',
+                              projectId: res.projectId,
+                              tab: 'overview',
+                            });
+                          }
                           clearPendingInvite();
                         } catch (err) {
                           setInviteAcceptError(
-                            formatConvexError(err, 'Failed to accept workspace invite.'),
+                            formatConvexError(err, 'Failed to accept invitation.'),
                           );
                         } finally {
                           setAcceptingInvite(false);
                         }
                       }}
                     >
-                      {acceptingInvite ? 'Joining…' : 'Accept & Join Workspace'}
+                      {acceptingInvite
+                        ? 'Joining…'
+                        : invitePreview.projectName
+                          ? 'Accept & Join Project'
+                          : 'Accept & Join Workspace'}
                     </Button>
                   )}
                 </Flex>

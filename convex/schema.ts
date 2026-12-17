@@ -11,7 +11,9 @@ import {
   notificationTypeValidator,
   orgRoleValidator,
   prStateValidator,
+  projectRoleValidator,
   projectStatusValidator,
+  projectVisibilityValidator,
   taskPriorityValidator,
   taskStatusValidator,
   webhookDeliveryStatusValidator,
@@ -63,6 +65,8 @@ export default defineSchema({
   organizationInvites: defineTable({
     organizationId: v.id('organizations'),
     role: inviteRoleValidator,
+    projectId: v.optional(v.id('projects')),
+    projectRole: v.optional(projectRoleValidator),
     email: v.optional(v.string()),
     tokenPrefix: v.string(),
     tokenHash: v.string(),
@@ -99,6 +103,7 @@ export default defineSchema({
     slug: v.string(),
     description: v.string(),
     status: projectStatusValidator,
+    visibility: v.optional(projectVisibilityValidator),
     nextTaskNumber: v.number(),
     startDate: v.optional(v.string()),
     targetDate: v.optional(v.string()),
@@ -108,6 +113,18 @@ export default defineSchema({
     .index('by_org_status', ['organizationId', 'status'])
     .index('by_org_key', ['organizationId', 'key'])
     .index('by_org_slug', ['organizationId', 'slug']),
+
+  projectMembers: defineTable({
+    organizationId: v.id('organizations'),
+    projectId: v.id('projects'),
+    profileId: v.id('profiles'),
+    userId: v.id('users'),
+    role: projectRoleValidator,
+    joinedAt: v.number(),
+  })
+    .index('by_project_user', ['projectId', 'userId'])
+    .index('by_project', ['projectId'])
+    .index('by_org_user', ['organizationId', 'userId']),
 
   tasks: defineTable({
     organizationId: v.id('organizations'),

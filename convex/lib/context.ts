@@ -1,10 +1,63 @@
 import { getAuthUserId } from '@convex-dev/auth/server';
+import type { OrgRole } from '@synko/shared';
 import type { Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { appError } from './errors';
 import type { ServiceContext } from './permissions';
 
 type DbCtx = QueryCtx | MutationCtx;
+
+/**
+ * Computes a user's effective project allowlist and per-project role map inside an organization.
+ * - Workspace `owner` has unrestricted access (`allowedProjectIds = null`).
+ * - Non-owners see projects where they have a `projectMembers` row, plus any project
+ *   with `visibility === 'workspace'` (legacy projects without `visibility` default to `'workspace'`).
+ */
+export async function resolveUserProjectAccess(
+  ctx: DbCtx,
+  organizationId: Id<'organizations'>,
+  userId: Id<'users'>,
+  orgRole: OrgRole,
+): Promise<{
+  allowedProjectIds: Id<'projects'>[] | null;
+  projectRoles?: Record<string, OrgRole>;
+}> {
+  if (orgRole === 'owner') {
+    return { allowedProjectIds: null };
+  }
+
+  const [memberships, orgProjects] = await Promise.all([
+    ctx.db
+      .query('projectMembers')
+      .withIndex('by_org_user', (q) =>
+        q.eq('organizationId', organizationId).eq('userId', userId),
+      )
+      .collect(),
+    ctx.db
+      .query('projects')
+      .withIndex('by_org_status', (q) => q.eq('organizationId', organizationId))
+      .collect(),
+  ]);
+
+  const allowedSet = new Set<Id<'projects'>>();
+  const projectRoles: Record<string, OrgRole> = {};
+
+  for (const pm of memberships) {
+    allowedSet.add(pm.projectId);
+    projectRoles[pm.projectId] = pm.role;
+  }
+
+  for (const project of orgProjects) {
+    if ((project.visibility ?? 'workspace') === 'workspace') {
+      allowedSet.add(project._id);
+    }
+  }
+
+  return {
+    allowedProjectIds: [...allowedSet],
+    ...(Object.keys(projectRoles).length > 0 ? { projectRoles } : {}),
+  };
+}
 
 /**
  * Builds a verified ServiceContext for an authenticated Web Dashboard user.
@@ -46,12 +99,21 @@ export async function requireUserContext(
     );
   }
 
+  const access = await resolveUserProjectAccess(
+    ctx,
+    membership.organizationId,
+    userId,
+    membership.role,
+  );
+
   return {
     userId,
     profileId: profile._id,
     organizationId: membership.organizationId,
     role: membership.role,
     actorType: 'user',
+    allowedProjectIds: access.allowedProjectIds,
+    ...(access.projectRoles ? { projectRoles: access.projectRoles } : {}),
   };
 }
 
@@ -82,6 +144,23 @@ export async function resolveMcpTokenContext(
 
   if (!membership) return null;
 
+  const access = await resolveUserProjectAccess(
+    ctx,
+    token.organizationId,
+    token.userId,
+    membership.role,
+  );
+
+  let effectiveAllowedProjectIds: Id<'projects'>[] | null;
+  if (access.allowedProjectIds === null) {
+    effectiveAllowedProjectIds = token.projectIds ?? null;
+  } else if (token.projectIds && token.projectIds.length > 0) {
+    const userSet = new Set(access.allowedProjectIds);
+    effectiveAllowedProjectIds = token.projectIds.filter((id) => userSet.has(id));
+  } else {
+    effectiveAllowedProjectIds = access.allowedProjectIds;
+  }
+
   const needsLastUsedTouch =
     token.lastUsedAt === undefined || nowMs - token.lastUsedAt > 60_000;
 
@@ -94,7 +173,8 @@ export async function resolveMcpTokenContext(
       actorType: 'agent',
       mcpTokenId: token._id,
       tokenScopes: token.scopes,
-      allowedProjectIds: token.projectIds ?? null,
+      allowedProjectIds: effectiveAllowedProjectIds,
+      ...(access.projectRoles ? { projectRoles: access.projectRoles } : {}),
     },
     needsLastUsedTouch,
   };

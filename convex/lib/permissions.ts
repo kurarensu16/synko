@@ -11,6 +11,7 @@ export interface ServiceContext {
   mcpTokenId?: Id<'mcpTokens'>;
   tokenScopes?: readonly McpTokenScope[];
   allowedProjectIds?: readonly Id<'projects'>[] | null;
+  projectRoles?: Record<string, OrgRole>;
 }
 
 export interface PermissionCheckOptions {
@@ -29,17 +30,39 @@ export function hasScope(serviceCtx: ServiceContext, scope: McpTokenScope): bool
 }
 
 /**
- * Enforces workspace RBAC + MCP token scope + optional project allowlist.
- * Effective agent permission is always intersection(userRole, tokenScopes, allowedProjectIds).
+ * Resolves the caller's effective role for a specific project (or workspace if omitted).
+ * Workspace owners always retain 'owner' across all projects in their workspace.
+ */
+export function getEffectiveRole(
+  serviceCtx: ServiceContext,
+  projectId?: Id<'projects'>,
+): OrgRole {
+  if (serviceCtx.role === 'owner') return 'owner';
+  if (projectId && serviceCtx.projectRoles && serviceCtx.projectRoles[projectId]) {
+    return serviceCtx.projectRoles[projectId]!;
+  }
+  return serviceCtx.role;
+}
+
+/**
+ * Enforces workspace + per-project RBAC + MCP token scope + project allowlist.
+ * Effective agent permission is always intersection(effectiveRole, tokenScopes, allowedProjectIds).
  */
 export function assertPermission(
   serviceCtx: ServiceContext,
   options: PermissionCheckOptions,
 ): void {
-  if (!hasMinRole(serviceCtx.role, options.minRole)) {
+  if (options.projectId) {
+    assertProjectAccess(serviceCtx, options.projectId);
+  }
+
+  const effectiveRole = getEffectiveRole(serviceCtx, options.projectId);
+  if (!hasMinRole(effectiveRole, options.minRole)) {
     throw appError(
       'FORBIDDEN',
-      `Action requires workspace role '${options.minRole}' or higher.`,
+      options.projectId
+        ? `Action requires project role '${options.minRole}' or higher.`
+        : `Action requires workspace role '${options.minRole}' or higher.`,
     );
   }
 
@@ -51,10 +74,6 @@ export function assertPermission(
         `MCP token is missing required scope '${options.scope}'.`,
       );
     }
-  }
-
-  if (options.projectId) {
-    assertProjectAccess(serviceCtx, options.projectId);
   }
 }
 
