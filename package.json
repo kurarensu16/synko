@@ -1,0 +1,34 @@
+{
+  "name": "synko",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.6.5",
+  "scripts": {
+    "convex:dev": "convex dev",
+    "dev": "npm --prefix apps/web run dev",
+    "dev:web": "npm --prefix apps/web run dev",
+    "dev:turbo": "turbo run dev",
+    "build": "npm --prefix apps/web run build",
+    "typecheck": "turbo run typecheck && tsc --noEmit -p convex/tsconfig.json",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "mcp:stdio": "pnpm --filter @synko/mcp-stdio start"
+  },
+  "dependencies": {
+    "@auth/core": "^0.37.4",
+    "@convex-dev/auth": "^2.1.0",
+    "@convex-dev/rate-limiter": "^0.5.0",
+    "@synko/shared": "workspace:*",
+    "convex": "^1.24.0",
+    "zod": "^3.24.2"
+  },
+  "devDependencies": {
+    "@edge-runtime/vm": "^5.0.0",
+    "@types/node": "^22.13.0",
+    "convex-test": "^0.0.76",
+    "turbo": "^2.4.0",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.7"
+  }
+}

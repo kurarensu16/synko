@@ -1,0 +1,18 @@
+{
+  "name": "@synko/mcp-stdio",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "bin": {
+    "synko-mcp": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "typecheck": "tsc --noEmit",
+    "start": "node ./dist/index.js"
+  },
+  "devDependencies": {
+    "@types/node": "^22.13.0",
+    "typescript": "^5.8.2"
+  }
+}

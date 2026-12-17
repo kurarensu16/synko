@@ -1,0 +1,256 @@
+import { v } from 'convex/values';
+import type { Id } from '../_generated/dataModel';
+import { internalQuery, type QueryCtx } from '../_generated/server';
+import {
+  assertOrgOwnership,
+  assertPermission,
+  hasScope,
+  type ServiceContext,
+} from '../lib/permissions';
+import { serviceCtxValidator } from '../lib/validators';
+import { listProjectActivityDomain } from './activity';
+import { getProjectBlockersDomain } from './dependencies';
+import { listCyclesDomain, listMilestonesDomain } from './planning';
+
+export async function getProjectBriefDomain(
+  ctx: QueryCtx,
+  serviceCtx: ServiceContext,
+  projectId: Id<'projects'>,
+) {
+  assertPermission(serviceCtx, { minRole: 'viewer', scope: 'projects:read', projectId });
+  const project = assertOrgOwnership(await ctx.db.get(projectId), serviceCtx, 'Project');
+
+  const canReadTasks = hasScope(serviceCtx, 'tasks:read');
+  const canReadDocs = hasScope(serviceCtx, 'documents:read');
+  const canReadGithub = hasScope(serviceCtx, 'github:read');
+  const redactedSections: Array<'tasks' | 'documents' | 'github'> = [];
+  if (!canReadTasks) redactedSections.push('tasks');
+  if (!canReadDocs) redactedSections.push('documents');
+  if (!canReadGithub) redactedSections.push('github');
+
+  const [tasks, docs, repos, blockersResult, recentActivity] = await Promise.all([
+    ctx.db
+      .query('tasks')
+      .withIndex('by_project_number', (q) => q.eq('projectId', project._id))
+      .collect(),
+    canReadDocs
+      ? ctx.db
+          .query('documents')
+          .withIndex('by_project_updated', (q) => q.eq('projectId', project._id))
+          .order('desc')
+          .take(25)
+      : Promise.resolve([]),
+    canReadGithub
+      ? ctx.db
+          .query('githubRepositories')
+          .withIndex('by_project', (q) => q.eq('projectId', project._id))
+          .collect()
+      : Promise.resolve([]),
+    canReadTasks
+      ? getProjectBlockersDomain(ctx, serviceCtx, project._id)
+      : Promise.resolve({ blockedTasks: [] }),
+    listProjectActivityDomain(ctx, serviceCtx, { projectId: project._id, limit: 10 }),
+  ]);
+
+  const statistics = {
+    total: tasks.filter((t) => t.status !== 'draft').length,
+    draft: 0,
+    backlog: 0,
+    todo: 0,
+    in_progress: 0,
+    in_review: 0,
+    done: 0,
+    cancelled: 0,
+  };
+  for (const t of tasks) statistics[t.status]++;
+
+  const activeRepos = repos.filter((r) => r.isActive);
+  const repositories = await Promise.all(
+    activeRepos.map(async (repo) => {
+      const openPrs = await ctx.db
+        .query('githubPullRequests')
+        .withIndex('by_repo_state', (q) =>
+          q.eq('repositoryId', repo._id).eq('state', 'open'),
+        )
+        .collect();
+      return {
+        id: repo._id,
+        fullName: repo.fullName,
+        defaultBranch: repo.defaultBranch,
+        htmlUrl: repo.htmlUrl,
+        openPrCount: openPrs.length,
+      };
+    }),
+  );
+
+  return {
+    project: {
+      id: project._id,
+      key: project.key,
+      name: project.name,
+      slug: project.slug,
+      description: project.description,
+      status: project.status,
+      startDate: project.startDate ?? null,
+      targetDate: project.targetDate ?? null,
+    },
+    statistics,
+    blockedTaskCount: blockersResult.blockedTasks.length,
+    documents: docs.map((d) => ({
+      id: d._id,
+      title: d.title,
+      slug: d.slug,
+      documentType: d.documentType,
+      currentVersion: d.currentVersion,
+      updatedAt: d.updatedAt,
+    })),
+    repositories,
+    redactedSections,
+    recentActivity,
+  };
+}
+
+export async function getProjectReportDomain(
+  ctx: QueryCtx,
+  serviceCtx: ServiceContext,
+  input: {
+    projectId: Id<'projects'>;
+    cycleId?: Id<'cycles'>;
+    milestoneId?: Id<'milestones'>;
+    startDate?: string;
+    endDate?: string;
+    activityLimit?: number;
+  },
+) {
+  assertPermission(serviceCtx, {
+    minRole: 'viewer',
+    scope: 'projects:read',
+    projectId: input.projectId,
+  });
+  const project = assertOrgOwnership(await ctx.db.get(input.projectId), serviceCtx, 'Project');
+
+  const startMs = input.startDate ? Date.parse(`${input.startDate}T00:00:00.000Z`) : 0;
+  const endMs = input.endDate ? Date.parse(`${input.endDate}T23:59:59.999Z`) : Number.MAX_SAFE_INTEGER;
+  const today = new Date().toISOString().slice(0, 10);
+
+  const [allTasks, prs, blockersResult, cycles, milestones, recentActivity] = await Promise.all([
+    ctx.db
+      .query('tasks')
+      .withIndex('by_project_number', (q) => q.eq('projectId', project._id))
+      .collect(),
+    ctx.db
+      .query('githubPullRequests')
+      .withIndex('by_project_state', (q) => q.eq('projectId', project._id).eq('state', 'merged'))
+      .collect(),
+    getProjectBlockersDomain(ctx, serviceCtx, project._id),
+    listCyclesDomain(ctx, serviceCtx, { projectId: project._id }),
+    listMilestonesDomain(ctx, serviceCtx, { projectId: project._id }),
+    listProjectActivityDomain(ctx, serviceCtx, {
+      projectId: project._id,
+      limit: Math.min(Math.max(input.activityLimit ?? 20, 1), 50),
+    }),
+  ]);
+
+  const tasks = allTasks.filter((t) => {
+    if (input.cycleId && t.cycleId !== input.cycleId) return false;
+    if (input.milestoneId && t.milestoneId !== input.milestoneId) return false;
+    return true;
+  });
+
+  const totals = {
+    total: tasks.filter((t) => t.status !== 'draft').length,
+    draft: 0,
+    backlog: 0,
+    todo: 0,
+    in_progress: 0,
+    in_review: 0,
+    done: 0,
+    cancelled: 0,
+    completionRate: 0,
+  };
+
+  let tasksCreated = 0;
+  let tasksCompleted = 0;
+  let overdueCount = 0;
+  let unassignedCount = 0;
+
+  for (const t of tasks) {
+    totals[t.status]++;
+    if (t.status === 'draft') continue;
+    if (t._creationTime >= startMs && t._creationTime <= endMs) tasksCreated++;
+    if (t.completedAt && t.completedAt >= startMs && t.completedAt <= endMs) tasksCompleted++;
+    if (t.status !== 'done' && t.status !== 'cancelled') {
+      if (t.dueDate && t.dueDate < today) overdueCount++;
+      if (!t.assigneeId) unassignedCount++;
+    }
+  }
+
+  const denominator = totals.total - totals.cancelled;
+  totals.completionRate = denominator > 0 ? Number((totals.done / denominator).toFixed(3)) : 0;
+
+  const prsMerged = prs.filter(
+    (pr) => pr.mergedAt !== undefined && pr.mergedAt >= startMs && pr.mergedAt <= endMs,
+  ).length;
+
+  const activeCycle = cycles.find((c) => c.status === 'active') ?? null;
+
+  return {
+    project: {
+      id: project._id,
+      key: project.key,
+      name: project.name,
+      status: project.status,
+    },
+    window: {
+      startDate: input.startDate ?? null,
+      endDate: input.endDate ?? null,
+    },
+    totals,
+    activeCycle,
+    milestones: milestones.map((m) => ({
+      id: m.id,
+      name: m.name,
+      status: m.status,
+      targetDate: m.targetDate,
+      taskCounts: m.taskCounts,
+    })),
+    windowActivity: {
+      tasksCreated,
+      tasksCompleted,
+      prsMerged,
+    },
+    attentionNeeded: {
+      overdueCount,
+      unassignedCount,
+      blockedCount: blockersResult.blockedTasks.length,
+      pendingDraftsCount: totals.draft,
+    },
+    recentActivity,
+  };
+}
+
+export const getProjectBriefInternal = internalQuery({
+  args: {
+    serviceCtx: serviceCtxValidator,
+    projectId: v.id('projects'),
+  },
+  handler: async (ctx, args) => {
+    return await getProjectBriefDomain(ctx, args.serviceCtx, args.projectId);
+  },
+});
+
+export const getProjectReportInternal = internalQuery({
+  args: {
+    serviceCtx: serviceCtxValidator,
+    projectId: v.id('projects'),
+    cycleId: v.optional(v.id('cycles')),
+    milestoneId: v.optional(v.id('milestones')),
+    startDate: v.optional(v.string()),
+    endDate: v.optional(v.string()),
+    activityLimit: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const { serviceCtx, ...input } = args;
+    return await getProjectReportDomain(ctx, serviceCtx, input);
+  },
+});
