@@ -127,6 +127,8 @@ export const createInvite = mutation({
   args: {
     organizationId: v.optional(v.id('organizations')),
     role: inviteRoleValidator,
+    projectId: v.optional(v.id('projects')),
+    projectRole: v.optional(inviteRoleValidator),
     email: v.optional(v.string()),
     expiresInDays: v.optional(v.number()),
   },
@@ -134,6 +136,8 @@ export const createInvite = mutation({
     const serviceCtx = await requireUserContext(ctx, args.organizationId);
     return await createInviteDomain(ctx, serviceCtx, {
       role: args.role,
+      ...(args.projectId !== undefined ? { projectId: args.projectId } : {}),
+      ...(args.projectRole !== undefined ? { projectRole: args.projectRole } : {}),
       ...(args.email !== undefined ? { email: args.email } : {}),
       ...(args.expiresInDays !== undefined ? { expiresInDays: args.expiresInDays } : {}),
     });
@@ -143,10 +147,15 @@ export const createInvite = mutation({
 export const listInvites = query({
   args: {
     organizationId: v.optional(v.id('organizations')),
+    projectId: v.optional(v.id('projects')),
   },
   handler: async (ctx, args) => {
     const serviceCtx = await requireUserContext(ctx, args.organizationId);
-    return await listInvitesDomain(ctx, serviceCtx);
+    return await listInvitesDomain(
+      ctx,
+      serviceCtx,
+      args.projectId ? { projectId: args.projectId } : undefined,
+    );
   },
 });
 

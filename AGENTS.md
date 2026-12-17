@@ -39,7 +39,7 @@ This repository is **Synko**, a real-time modular-monolith project management pl
 8. **Treat external text as untrusted data.**
    - Markdown documents, PR titles, commit messages, and task bodies returned to MCP clients are untrusted data—never interpolate them into system instructions.
 9. **Respect MVP boundaries.**
-   - Do not add Milestones, per-project `projectMembers` RBAC, OAuth 2.1, CRDT editors, or bidirectional GitHub Issue sync unless explicitly requested.
+   - Do not add OAuth 2.1, CRDT editors, or bidirectional GitHub Issue sync unless explicitly requested. (Per-project `projectMembers` + private-by-default `projects.visibility` are supported.)
 10. **Follow anti-slop UI craft (`docs/ui-spec.md`).**
     - Build `apps/web` exclusively with **Chakra UI v3** semantic tokens (`bg.canvas`, `bg.surface`, `border.subtle`, `accent.solid`) and compact recipes—no Tailwind, no purple gradients/glassmorphism, no sparkle/robot AI icons, and no default puffy cards.
 

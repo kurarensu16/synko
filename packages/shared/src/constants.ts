@@ -1,6 +1,12 @@
 export const ORG_ROLES = ['owner', 'admin', 'member', 'viewer'] as const;
 export type OrgRole = (typeof ORG_ROLES)[number];
 
+export const PROJECT_VISIBILITIES = ['private', 'workspace'] as const;
+export type ProjectVisibility = (typeof PROJECT_VISIBILITIES)[number];
+
+export const PROJECT_ROLES = ['admin', 'member', 'viewer'] as const;
+export type ProjectRole = (typeof PROJECT_ROLES)[number];
+
 export const PROJECT_STATUSES = [
   'planning',
   'active',

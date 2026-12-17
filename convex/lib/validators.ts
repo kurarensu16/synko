@@ -15,6 +15,17 @@ export const projectStatusValidator = v.union(
   v.literal('archived'),
 );
 
+export const projectVisibilityValidator = v.union(
+  v.literal('private'),
+  v.literal('workspace'),
+);
+
+export const projectRoleValidator = v.union(
+  v.literal('admin'),
+  v.literal('member'),
+  v.literal('viewer'),
+);
+
 export const taskStatusValidator = v.union(
   v.literal('draft'),
   v.literal('backlog'),
@@ -109,5 +120,6 @@ export const serviceCtxValidator = v.object({
   mcpTokenId: v.optional(v.id('mcpTokens')),
   tokenScopes: v.optional(v.array(mcpTokenScopeValidator)),
   allowedProjectIds: v.optional(v.union(v.array(v.id('projects')), v.null())),
+  projectRoles: v.optional(v.record(v.string(), orgRoleValidator)),
 });
 

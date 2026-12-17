@@ -4,6 +4,7 @@ import {
   isValidProjectKey,
   slugify,
   type ProjectStatus,
+  type ProjectVisibility,
 } from '@synko/shared';
 import { v } from 'convex/values';
 import type { Id } from '../_generated/dataModel';
@@ -14,6 +15,7 @@ import {
   assertOrgOwnership,
   assertPermission,
   assertProjectAccess,
+  getEffectiveRole,
   type ServiceContext,
 } from '../lib/permissions';
 import {
@@ -76,6 +78,8 @@ export async function listProjectsDomain(
         slug: project.slug,
         description: project.description,
         status: project.status,
+        visibility: project.visibility ?? 'workspace',
+        myRole: getEffectiveRole(serviceCtx, project._id),
         startDate: project.startDate ?? null,
         targetDate: project.targetDate ?? null,
         createdAt: project._creationTime,
@@ -105,6 +109,7 @@ export async function createProjectDomain(
     key?: string;
     description?: string;
     status?: 'planning' | 'active' | 'on_hold';
+    visibility?: ProjectVisibility;
     startDate?: string;
     targetDate?: string;
   },
@@ -175,6 +180,7 @@ export async function createProjectDomain(
   }
 
   const now = Date.now();
+  const visibility: ProjectVisibility = input.visibility ?? 'private';
   const projectId = await ctx.db.insert('projects', {
     organizationId: serviceCtx.organizationId,
     key,
@@ -182,6 +188,7 @@ export async function createProjectDomain(
     slug,
     description,
     status: input.status ?? 'active',
+    visibility,
     nextTaskNumber: 1,
     ...(input.startDate ? { startDate: input.startDate } : {}),
     ...(input.targetDate ? { targetDate: input.targetDate } : {}),
@@ -189,12 +196,22 @@ export async function createProjectDomain(
     updatedAt: now,
   });
 
+  // Creator automatically becomes an explicit project admin
+  await ctx.db.insert('projectMembers', {
+    organizationId: serviceCtx.organizationId,
+    projectId,
+    profileId: serviceCtx.profileId,
+    userId: serviceCtx.userId,
+    role: 'admin',
+    joinedAt: now,
+  });
+
   await recordActivity(ctx, serviceCtx, {
     projectId,
     action: 'project.created',
     entityType: 'project',
     entityId: projectId,
-    metadata: { key, name, slug },
+    metadata: { key, name, slug, visibility },
   });
 
   return {
@@ -204,6 +221,7 @@ export async function createProjectDomain(
     slug,
     description,
     status: input.status ?? 'active',
+    visibility,
     createdAt: now,
     updatedAt: now,
   };
@@ -217,6 +235,7 @@ export async function updateProjectDomain(
     name?: string;
     description?: string;
     status?: ProjectStatus;
+    visibility?: ProjectVisibility;
     startDate?: string | null;
     targetDate?: string | null;
   },
@@ -249,6 +268,10 @@ export async function updateProjectDomain(
   if (input.status !== undefined) {
     patch.status = input.status;
     changedFields.push('status');
+  }
+  if (input.visibility !== undefined) {
+    patch.visibility = input.visibility;
+    changedFields.push('visibility');
   }
   if (input.startDate !== undefined) {
     patch.startDate = input.startDate === null ? undefined : input.startDate;
@@ -347,6 +370,12 @@ export async function deleteProjectDomain(
     .withIndex('by_project', (q) => q.eq('projectId', project._id))
     .collect();
   for (const c of cycles) await ctx.db.delete(c._id);
+
+  const projMembers = await ctx.db
+    .query('projectMembers')
+    .withIndex('by_project', (q) => q.eq('projectId', project._id))
+    .collect();
+  for (const pm of projMembers) await ctx.db.delete(pm._id);
 
   const docs = await ctx.db
     .query('documents')
