@@ -1,4 +1,10 @@
-# Synko
+<p align="left">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="./docs/brand/synko-horizontal-dark.svg" />
+    <source media="(prefers-color-scheme: light)" srcset="./docs/brand/synko-horizontal-color.svg" />
+    <img alt="Synko" src="./docs/brand/synko-horizontal-color.svg" height="48" />
+  </picture>
+</p>
 
 A real-time, AI-accessible software project management platform built on **Convex** (`@convex-dev/auth`) and **Chakra UI v3**, featuring a first-class **MCP server** (`POST /mcp` + local STDIO bridge) and **GitHub App** integration.
 
