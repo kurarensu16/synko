@@ -38,10 +38,46 @@ export function AgentDraftsView({
 
   const reviewDraft = useMutation(api.api.tasks.reviewDraft);
   const approveAllDrafts = useMutation(api.api.tasks.approveAllDrafts);
+  const batchReviewDrafts = useMutation(api.api.tasks.batchReviewDrafts);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [bulkBusy, setBulkBusy] = useState(false);
+  const [selectedKeys, setSelectedKeys] = useState<string[]>([]);
 
   const drafts = draftsData?.tasks ?? [];
+  const validSelectedKeys = selectedKeys.filter((k) => drafts.some((d) => d.key === k));
+  const allSelected = drafts.length > 0 && validSelectedKeys.length === drafts.length;
+
+  const toggleSelect = (key: string) => {
+    setSelectedKeys((cur) =>
+      cur.includes(key) ? cur.filter((k) => k !== key) : [...cur, key],
+    );
+  };
+
+  const toggleSelectAll = () => {
+    if (allSelected) {
+      setSelectedKeys([]);
+    } else {
+      setSelectedKeys(drafts.map((d) => d.key));
+    }
+  };
+
+  const handleBatchDecision = async (
+    decision: 'approve_todo' | 'approve_backlog' | 'decline',
+  ) => {
+    if (validSelectedKeys.length === 0) return;
+    setBulkBusy(true);
+    try {
+      await batchReviewDrafts({
+        organizationId,
+        projectId,
+        taskRefs: validSelectedKeys,
+        decision,
+      });
+      setSelectedKeys([]);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
   const handleDecision = async (
     taskKey: string,
@@ -92,28 +128,69 @@ export function AgentDraftsView({
           </Text>
         </Box>
 
-        {drafts.length > 1 ? (
-          <HStack gap="8px">
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={bulkBusy}
-              onClick={() => void handleBulkApprove('backlog')}
-            >
-              <CheckCircle size={14} />
-              Approve All → Backlog
+        {drafts.length > 0 ? (
+          <HStack gap="8px" wrap="wrap">
+            <Button size="xs" variant="ghost" onClick={toggleSelectAll}>
+              {allSelected ? 'Clear Selection' : `Select All (${drafts.length})`}
             </Button>
-            <Button
-              size="xs"
-              bg="accent.solid"
-              color="#FFFFFF"
-              _hover={{ bg: 'accent.hover' }}
-              disabled={bulkBusy}
-              onClick={() => void handleBulkApprove('todo')}
-            >
-              <Check size={14} />
-              Approve All → Todo
-            </Button>
+            {validSelectedKeys.length > 0 ? (
+              <>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={bulkBusy}
+                  onClick={() => void handleBatchDecision('approve_backlog')}
+                >
+                  <CheckCircle size={14} />
+                  Approve {validSelectedKeys.length} → Backlog
+                </Button>
+                <Button
+                  size="xs"
+                  bg="accent.solid"
+                  color="#FFFFFF"
+                  _hover={{ bg: 'accent.hover' }}
+                  disabled={bulkBusy}
+                  onClick={() => void handleBatchDecision('approve_todo')}
+                >
+                  <Check size={14} />
+                  Approve {validSelectedKeys.length} → Todo
+                </Button>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  color="danger.fg"
+                  borderColor="danger.border"
+                  disabled={bulkBusy}
+                  onClick={() => void handleBatchDecision('decline')}
+                >
+                  <X size={14} />
+                  Decline {validSelectedKeys.length}
+                </Button>
+              </>
+            ) : drafts.length > 1 ? (
+              <>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  disabled={bulkBusy}
+                  onClick={() => void handleBulkApprove('backlog')}
+                >
+                  <CheckCircle size={14} />
+                  Approve All → Backlog
+                </Button>
+                <Button
+                  size="xs"
+                  bg="accent.solid"
+                  color="#FFFFFF"
+                  _hover={{ bg: 'accent.hover' }}
+                  disabled={bulkBusy}
+                  onClick={() => void handleBulkApprove('todo')}
+                >
+                  <Check size={14} />
+                  Approve All → Todo
+                </Button>
+              </>
+            ) : null}
           </HStack>
         ) : null}
       </Flex>
@@ -157,19 +234,27 @@ export function AgentDraftsView({
         <VStack align="stretch" gap="12px">
           {drafts.map((draft) => {
             const isBusy = busyKey === draft.key;
+            const isSelected = validSelectedKeys.includes(draft.key);
             return (
               <Box
                 key={draft.id}
                 p="16px"
                 bg="bg.surface"
                 border="1px solid"
-                borderColor="border.subtle"
+                borderColor={isSelected ? 'accent.solid' : 'border.subtle'}
                 borderRadius="md"
-                _hover={{ borderColor: 'border.default' }}
+                _hover={{ borderColor: isSelected ? 'accent.solid' : 'border.default' }}
                 transition="border-color 120ms"
               >
                 <Flex justify="space-between" align="flex-start" gap="12px" mb="8px" wrap="wrap">
                   <HStack gap="8px" wrap="wrap">
+                    <input
+                      type="checkbox"
+                      checked={isSelected}
+                      aria-label={`Select draft ${draft.key}`}
+                      onChange={() => toggleSelect(draft.key)}
+                      style={{ cursor: 'pointer' }}
+                    />
                     <StatusIcon status="draft" size={14} />
                     <Text fontFamily="mono" fontSize="12px" color="fg.muted">
                       {draft.key}

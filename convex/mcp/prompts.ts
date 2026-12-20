@@ -87,7 +87,7 @@ export function getMcpPrompt(name: string, args: Record<string, string>) {
             role: 'user',
             content: {
               type: 'text',
-              text: `Prepare a sprint plan for project "${projectId}".${goalNote} Call list_cycles(project_id="${projectId}"), list_milestones(project_id="${projectId}"), list_tasks(project_id="${projectId}", status=["backlog", "todo"]), get_project_blockers(project_id="${projectId}"), and get_project_report(project_id="${projectId}"). Recommend prioritized tasks for the active/upcoming cycle and highlight unassigned, blocked, or pending Agent Draft items.`,
+              text: `Prepare a sprint plan for project "${projectId}".${goalNote} Call list_cycles(project_id="${projectId}"), list_milestones(project_id="${projectId}"), list_tasks(project_id="${projectId}", status=["backlog", "todo"]), get_project_blockers(project_id="${projectId}"), and get_project_report(project_id="${projectId}"). Use memberWorkload, cyclePace, and goals from the report to recommend balanced assignments for the active/upcoming cycle while flagging overloaded members, unassigned urgent work, blocked tasks, and pending Agent Drafts.`,
             },
           },
         ],
@@ -104,7 +104,7 @@ export function getMcpPrompt(name: string, args: Record<string, string>) {
             role: 'user',
             content: {
               type: 'text',
-              text: `Perform a health review for project "${projectId}". Call get_project_report(project_id="${projectId}"), get_project_blockers(project_id="${projectId}"), and list_tasks(project_id="${projectId}", overdue_only=true). List concrete risks and unblocking actions.`,
+              text: `Perform a health review for project "${projectId}". Call get_project_brief(project_id="${projectId}"), get_project_report(project_id="${projectId}"), get_project_blockers(project_id="${projectId}"), and list_tasks(project_id="${projectId}", overdue_only=true). Analyze riskSignals (staleInProgress, staleInReview, unassignedUrgent, overloadedMembers), cyclePace (including mid-cycle scope added), and exit-criteria goals. List concrete risks and unblocking actions, and offer to log a health update via post_project_update if approved.`,
             },
           },
         ],
