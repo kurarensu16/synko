@@ -18,6 +18,7 @@ import type { ProjectStatus } from '@synko/shared';
 import { useMutation, useQuery } from 'convex/react';
 import { useEffect, useMemo, useState } from 'react';
 import { ActorBadge } from '../../components/ActorBadge';
+import { AgentPlaybooksBar } from '../../components/AgentPlaybooksBar';
 import { MemberPresenceStrip } from '../../components/MemberPresenceStrip';
 import { ProjectLifecyclePanels } from './ProjectLifecyclePanels';
 import { ProjectMembersCard } from './ProjectMembersCard';
@@ -95,6 +96,7 @@ export function ProjectOverview({
   onNavigateTab,
 }: ProjectOverviewProps) {
   const brief = useQuery(api.api.reporting.getProjectBrief, { organizationId, projectId });
+  const report = useQuery(api.api.reporting.getProjectReport, { organizationId, projectId });
   const blockers = useQuery(api.api.dependencies.listBlockers, { organizationId, projectId });
   const cycles = useQuery(api.api.projects.listCycles, { organizationId, projectId });
   const milestones = useQuery(api.api.projects.listMilestones, { organizationId, projectId });
@@ -316,6 +318,124 @@ export function ProjectOverview({
           </Button>
         </HStack>
       </Flex>
+
+      {/* Calm Delivery Signals Strip (renders only when deterministic risk signals trigger) */}
+      {report &&
+      (report.riskSignals.staleInProgress.length > 0 ||
+        report.riskSignals.staleInReview.length > 0 ||
+        report.riskSignals.unassignedUrgent.length > 0 ||
+        report.riskSignals.overloadedMembers.length > 0 ||
+        (report.cyclePace &&
+          (report.cyclePace.paceStatus === 'behind' ||
+            report.cyclePace.addedMidCycleCount > 0))) ? (
+        <Flex
+          mb="16px"
+          px="14px"
+          py="10px"
+          bg="bg.surface"
+          border="1px solid"
+          borderColor="warning.border"
+          borderRadius="md"
+          align="center"
+          justify="space-between"
+          wrap="wrap"
+          gap="10px"
+        >
+          <HStack gap="8px" wrap="wrap">
+            <HStack gap="5px" color="warning.fg">
+              <WarningCircle size={14} />
+              <Text fontSize="12px" fontWeight="600">
+                Delivery Signals
+              </Text>
+            </HStack>
+            {report.riskSignals.staleInProgress.length > 0 ? (
+              <Text
+                fontFamily="mono"
+                fontSize="11px"
+                px="6px"
+                py="1px"
+                borderRadius="sm"
+                bg="warning.bg"
+                color="warning.fg"
+                cursor="pointer"
+                onClick={() => onOpenTask(report.riskSignals.staleInProgress[0]!.key)}
+                title={report.riskSignals.staleInProgress
+                  .map((t) => `${t.key} (${t.daysStale}d)`)
+                  .join(', ')}
+              >
+                {report.riskSignals.staleInProgress.length} stale in-progress
+              </Text>
+            ) : null}
+            {report.riskSignals.staleInReview.length > 0 ? (
+              <Text
+                fontFamily="mono"
+                fontSize="11px"
+                px="6px"
+                py="1px"
+                borderRadius="sm"
+                bg="warning.bg"
+                color="warning.fg"
+                cursor="pointer"
+                onClick={() => onOpenTask(report.riskSignals.staleInReview[0]!.key)}
+              >
+                {report.riskSignals.staleInReview.length} stale in-review
+              </Text>
+            ) : null}
+            {report.riskSignals.unassignedUrgent.length > 0 ? (
+              <Text
+                fontFamily="mono"
+                fontSize="11px"
+                px="6px"
+                py="1px"
+                borderRadius="sm"
+                bg="danger.bg"
+                color="danger.fg"
+                cursor="pointer"
+                onClick={() => onOpenTask(report.riskSignals.unassignedUrgent[0]!.key)}
+              >
+                {report.riskSignals.unassignedUrgent.length} unassigned high/urgent
+              </Text>
+            ) : null}
+            {report.riskSignals.overloadedMembers.length > 0 ? (
+              <Text
+                fontFamily="mono"
+                fontSize="11px"
+                px="6px"
+                py="1px"
+                borderRadius="sm"
+                bg="danger.bg"
+                color="danger.fg"
+                cursor="pointer"
+                onClick={() => onNavigateTab('planning')}
+              >
+                {report.riskSignals.overloadedMembers.length} overloaded{' '}
+                {report.riskSignals.overloadedMembers.length === 1 ? 'member' : 'members'}
+              </Text>
+            ) : null}
+            {report.cyclePace ? (
+              <Text
+                fontFamily="mono"
+                fontSize="11px"
+                px="6px"
+                py="1px"
+                borderRadius="sm"
+                bg="bg.input"
+                border="1px solid"
+                borderColor="border.subtle"
+                color={report.cyclePace.paceStatus === 'behind' ? 'warning.fg' : 'fg.secondary'}
+                cursor="pointer"
+                onClick={() => onNavigateTab('planning')}
+              >
+                {report.cyclePace.cycleName}: {report.cyclePace.actualProgressPct}% done (pace{' '}
+                {report.cyclePace.paceStatus.replace('_', ' ')})
+                {report.cyclePace.addedMidCycleCount > 0
+                  ? ` · +${report.cyclePace.addedMidCycleCount} mid-cycle`
+                  : ''}
+              </Text>
+            ) : null}
+          </HStack>
+        </Flex>
+      ) : null}
 
       {/* Balanced Linear-Style 2-Column Grid (Main ~66% + Context Rail ~34%) */}
       <Flex gap="24px" direction={{ base: 'column', lg: 'row' }} align="flex-start">
@@ -1076,6 +1196,14 @@ export function ProjectOverview({
             cancelled: stats.cancelled,
           }}
           onOpenDocument={onOpenDocument}
+        />
+      </Box>
+
+      <Box mt="14px">
+        <AgentPlaybooksBar
+          projectId={projectId}
+          projectKey={brief.project.key}
+          projectName={brief.project.name}
         />
       </Box>
 

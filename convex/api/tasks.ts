@@ -10,6 +10,7 @@ import {
 } from '../domain/labels';
 import {
   approveAllDraftsDomain,
+  batchReviewDraftsDomain,
   bulkCreateTasksDomain,
   createTaskDomain,
   deleteTaskDomain,
@@ -184,6 +185,27 @@ export const approveAllDrafts = mutation({
     return await approveAllDraftsDomain(ctx, serviceCtx, {
       projectId: args.projectId,
       targetStatus: args.targetStatus,
+    });
+  },
+});
+
+export const batchReviewDrafts = mutation({
+  args: {
+    organizationId: v.optional(v.id('organizations')),
+    projectId: v.id('projects'),
+    taskRefs: v.array(v.string()),
+    decision: v.union(
+      v.literal('approve_todo'),
+      v.literal('approve_backlog'),
+      v.literal('decline'),
+    ),
+  },
+  handler: async (ctx, args) => {
+    const serviceCtx = await requireUserContext(ctx, args.organizationId);
+    return await batchReviewDraftsDomain(ctx, serviceCtx, {
+      projectId: args.projectId,
+      taskRefs: args.taskRefs,
+      decision: args.decision,
     });
   },
 });

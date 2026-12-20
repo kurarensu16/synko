@@ -302,7 +302,9 @@ export async function getProjectReportDomain(
 
   const startMs = input.startDate ? Date.parse(`${input.startDate}T00:00:00.000Z`) : 0;
   const endMs = input.endDate ? Date.parse(`${input.endDate}T23:59:59.999Z`) : Number.MAX_SAFE_INTEGER;
-  const today = new Date().toISOString().slice(0, 10);
+  const nowMs = Date.now();
+  const DAY_MS = 86_400_000;
+  const today = new Date(nowMs).toISOString().slice(0, 10);
 
   const [allTasks, prs, blockersResult, cycles, milestones, recentActivity, latestUpdates, workload] =
     await Promise.all([
@@ -375,6 +377,128 @@ export async function getProjectReportDomain(
 
   const activeCycle = cycles.find((c) => c.status === 'active') ?? null;
 
+  // Deterministic bottleneck & risk signals (zero LLM cost, shared by Web UI & MCP agents)
+  const assigneeNameById = new Map<string, string>();
+  for (const m of workload.members) {
+    assigneeNameById.set(m.profileId, m.displayName);
+  }
+
+  const staleInProgress: Array<{
+    key: string;
+    title: string;
+    daysStale: number;
+    assigneeName: string | null;
+  }> = [];
+  const staleInReview: Array<{
+    key: string;
+    title: string;
+    daysStale: number;
+  }> = [];
+  const unassignedUrgent: Array<{
+    key: string;
+    title: string;
+    priority: 'urgent' | 'high';
+  }> = [];
+
+  for (const t of tasks) {
+    if (t.status === 'draft' || t.status === 'done' || t.status === 'cancelled') continue;
+    const daysStale = Math.floor((nowMs - t.updatedAt) / DAY_MS);
+    if (t.status === 'in_progress' && daysStale >= 5) {
+      staleInProgress.push({
+        key: t.key,
+        title: t.title,
+        daysStale,
+        assigneeName: t.assigneeId ? (assigneeNameById.get(t.assigneeId) ?? null) : null,
+      });
+    }
+    if (t.status === 'in_review' && daysStale >= 3) {
+      staleInReview.push({
+        key: t.key,
+        title: t.title,
+        daysStale,
+      });
+    }
+    if (!t.assigneeId && (t.priority === 'urgent' || t.priority === 'high')) {
+      unassignedUrgent.push({
+        key: t.key,
+        title: t.title,
+        priority: t.priority,
+      });
+    }
+  }
+
+  staleInProgress.sort((a, b) => b.daysStale - a.daysStale);
+  staleInReview.sort((a, b) => b.daysStale - a.daysStale);
+
+  const overloadedMembers = workload.members
+    .filter((m) => m.loadLevel === 'overloaded')
+    .map((m) => ({
+      profileId: m.profileId,
+      displayName: m.displayName,
+      openCount: m.openCount,
+      inProgressCount: m.inProgressCount,
+      urgentHighCount: m.urgentHighCount,
+    }));
+
+  // Active cycle pace & mid-cycle scope creep
+  let cyclePace: {
+    cycleId: Id<'cycles'>;
+    cycleName: string;
+    totalTasks: number;
+    doneTasks: number;
+    remainingTasks: number;
+    addedMidCycleCount: number;
+    daysElapsed: number;
+    daysRemaining: number;
+    expectedProgressPct: number;
+    actualProgressPct: number;
+    paceStatus: 'ahead' | 'on_pace' | 'behind';
+  } | null = null;
+
+  if (activeCycle) {
+    const cycleStartMs = Date.parse(`${activeCycle.startDate}T00:00:00.000Z`);
+    const cycleStartCutoffMs = Date.parse(`${activeCycle.startDate}T23:59:59.999Z`);
+    const cycleEndMs = Date.parse(`${activeCycle.endDate}T23:59:59.999Z`);
+    const cycleTasks = allTasks.filter(
+      (t) => t.cycleId === activeCycle.id && t.status !== 'draft' && t.status !== 'cancelled',
+    );
+    const totalCycleTasks = cycleTasks.length;
+    const doneCycleTasks = cycleTasks.filter((t) => t.status === 'done').length;
+    const remainingCycleTasks = Math.max(totalCycleTasks - doneCycleTasks, 0);
+    const addedMidCycleCount = cycleTasks.filter(
+      (t) => t._creationTime > cycleStartCutoffMs,
+    ).length;
+
+    const totalDurationMs = Math.max(cycleEndMs - cycleStartMs, DAY_MS);
+    const elapsedMs = Math.max(0, Math.min(nowMs - cycleStartMs, totalDurationMs));
+    const daysElapsed = Math.floor(elapsedMs / DAY_MS);
+    const daysRemaining = Math.max(0, Math.ceil((cycleEndMs - nowMs) / DAY_MS));
+    const expectedProgressPct = Math.round((elapsedMs / totalDurationMs) * 100);
+    const actualProgressPct =
+      totalCycleTasks > 0 ? Math.round((doneCycleTasks / totalCycleTasks) * 100) : 0;
+
+    const paceStatus: 'ahead' | 'on_pace' | 'behind' =
+      remainingCycleTasks === 0 || actualProgressPct >= expectedProgressPct + 10
+        ? 'ahead'
+        : actualProgressPct + 15 < expectedProgressPct && remainingCycleTasks > 0
+          ? 'behind'
+          : 'on_pace';
+
+    cyclePace = {
+      cycleId: activeCycle.id,
+      cycleName: activeCycle.name,
+      totalTasks: totalCycleTasks,
+      doneTasks: doneCycleTasks,
+      remainingTasks: remainingCycleTasks,
+      addedMidCycleCount,
+      daysElapsed,
+      daysRemaining,
+      expectedProgressPct,
+      actualProgressPct,
+      paceStatus,
+    };
+  }
+
   return {
     project: {
       id: project._id,
@@ -401,6 +525,7 @@ export async function getProjectReportDomain(
     },
     totals,
     activeCycle,
+    cyclePace,
     milestones: milestones.map((m) => ({
       id: m.id,
       name: m.name,
@@ -418,6 +543,12 @@ export async function getProjectReportDomain(
       unassignedCount,
       blockedCount: blockersResult.blockedTasks.length,
       pendingDraftsCount: totals.draft,
+    },
+    riskSignals: {
+      staleInProgress: staleInProgress.slice(0, 10),
+      staleInReview: staleInReview.slice(0, 10),
+      unassignedUrgent: unassignedUrgent.slice(0, 10),
+      overloadedMembers,
     },
     memberWorkload: workload.members,
     recentActivity,

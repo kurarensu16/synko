@@ -1082,8 +1082,8 @@ export async function reviewDraftTaskDomain(
   if (serviceCtx.actorType === 'agent') {
     throw appError('FORBIDDEN', 'Only human workspace members can review Agent Drafts.');
   }
-  assertPermission(serviceCtx, { minRole: 'member' });
   const task = await resolveTaskRef(ctx, serviceCtx, input.taskRef);
+  assertPermission(serviceCtx, { minRole: 'member', projectId: task.projectId });
   if (task.status !== 'draft') {
     throw appError('VALIDATION_ERROR', `Task '${task.key}' is not a pending Agent Draft.`);
   }
@@ -1212,6 +1212,120 @@ export async function approveAllDraftsDomain(
   }
 
   return { approvedCount: drafts.length, targetStatus: input.targetStatus };
+}
+
+export async function batchReviewDraftsDomain(
+  ctx: MutationCtx,
+  serviceCtx: ServiceContext,
+  input: {
+    projectId: Id<'projects'>;
+    taskRefs: string[];
+    decision: 'approve_todo' | 'approve_backlog' | 'decline';
+  },
+) {
+  if (serviceCtx.actorType === 'agent') {
+    throw appError('FORBIDDEN', 'Only human workspace members can review Agent Drafts.');
+  }
+  assertPermission(serviceCtx, { minRole: 'member', projectId: input.projectId });
+  const project = assertOrgOwnership(await ctx.db.get(input.projectId), serviceCtx, 'Project');
+
+  const uniqueRefs = [...new Set(input.taskRefs.map((r) => r.trim()).filter(Boolean))];
+  if (uniqueRefs.length === 0) {
+    throw appError('VALIDATION_ERROR', 'Select at least one Agent Draft.');
+  }
+  if (uniqueRefs.length > 100) {
+    throw appError('VALIDATION_ERROR', 'Cannot batch review more than 100 drafts at once.');
+  }
+
+  const matchedDrafts = [];
+  for (const ref of uniqueRefs) {
+    const task = await resolveTaskRef(ctx, serviceCtx, ref);
+    if (task.projectId !== project._id) {
+      throw appError('NOT_FOUND', `Draft '${ref}' not found in this project.`);
+    }
+    if (task.status !== 'draft') {
+      throw appError('VALIDATION_ERROR', `Task '${task.key}' is not a pending Agent Draft.`);
+    }
+    matchedDrafts.push(task);
+  }
+
+  const now = Date.now();
+  if (input.decision === 'decline') {
+    for (const task of matchedDrafts) {
+      const [depsA, depsB, links, docLinks, comments, labelJoins] = await Promise.all([
+        ctx.db.query('taskDependencies').withIndex('by_task', (q) => q.eq('taskId', task._id)).collect(),
+        ctx.db
+          .query('taskDependencies')
+          .withIndex('by_depends_on', (q) => q.eq('dependsOnTaskId', task._id))
+          .collect(),
+        ctx.db.query('taskGithubLinks').withIndex('by_task', (q) => q.eq('taskId', task._id)).collect(),
+        ctx.db.query('taskDocumentLinks').withIndex('by_task', (q) => q.eq('taskId', task._id)).collect(),
+        ctx.db.query('taskComments').withIndex('by_task', (q) => q.eq('taskId', task._id)).collect(),
+        ctx.db.query('taskLabels').withIndex('by_task', (q) => q.eq('taskId', task._id)).collect(),
+      ]);
+      for (const d of [...depsA, ...depsB]) await ctx.db.delete(d._id);
+      for (const l of links) await ctx.db.delete(l._id);
+      for (const dl of docLinks) await ctx.db.delete(dl._id);
+      for (const c of comments) await ctx.db.delete(c._id);
+      for (const tl of labelJoins) await ctx.db.delete(tl._id);
+      await ctx.db.delete(task._id);
+    }
+
+    await recordActivity(ctx, serviceCtx, {
+      projectId: project._id,
+      action: 'tasks.drafts_batch_declined',
+      entityType: 'project',
+      entityId: project._id,
+      metadata: {
+        count: matchedDrafts.length,
+        keys: matchedDrafts.slice(0, 20).map((d) => d.key),
+      },
+    });
+
+    return {
+      decision: input.decision,
+      processedCount: matchedDrafts.length,
+      keys: matchedDrafts.map((d) => d.key),
+    };
+  }
+
+  const targetStatus = input.decision === 'approve_todo' ? 'todo' : 'backlog';
+  const lastInCol = await ctx.db
+    .query('tasks')
+    .withIndex('by_project_status_pos', (q) =>
+      q.eq('projectId', project._id).eq('status', targetStatus),
+    )
+    .order('desc')
+    .first();
+  let nextPos = lastInCol ? lastInCol.position + 1000 : 1000;
+
+  for (const task of matchedDrafts) {
+    await ctx.db.patch(task._id, {
+      status: targetStatus,
+      position: nextPos,
+      updatedAt: now,
+    });
+    nextPos += 1000;
+  }
+
+  await recordActivity(ctx, serviceCtx, {
+    projectId: project._id,
+    action: 'tasks.drafts_bulk_approved',
+    entityType: 'project',
+    entityId: project._id,
+    metadata: {
+      count: matchedDrafts.length,
+      targetStatus,
+      keys: matchedDrafts.slice(0, 20).map((d) => d.key),
+    },
+  });
+
+  return {
+    decision: input.decision,
+    processedCount: matchedDrafts.length,
+    targetStatus,
+    keys: matchedDrafts.map((d) => d.key),
+  };
 }
 
 export const listTasksInternal = internalQuery({
