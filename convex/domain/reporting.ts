@@ -11,6 +11,137 @@ import { serviceCtxValidator } from '../lib/validators';
 import { listProjectActivityDomain } from './activity';
 import { getProjectBlockersDomain } from './dependencies';
 import { listCyclesDomain, listMilestonesDomain } from './planning';
+import { listProjectMembersDomain } from './projectMembers';
+
+export interface MemberWorkloadEntry {
+  profileId: Id<'profiles'>;
+  userId: Id<'users'>;
+  displayName: string;
+  role: string;
+  openCount: number;
+  inProgressCount: number;
+  inReviewCount: number;
+  urgentHighCount: number;
+  overdueCount: number;
+  doneLast14DaysCount: number;
+  loadLevel: 'light' | 'balanced' | 'overloaded';
+}
+
+export async function getProjectWorkloadDomain(
+  ctx: QueryCtx,
+  serviceCtx: ServiceContext,
+  projectId: Id<'projects'>,
+) {
+  assertPermission(serviceCtx, { minRole: 'viewer', scope: 'projects:read', projectId });
+  const project = assertOrgOwnership(await ctx.db.get(projectId), serviceCtx, 'Project');
+
+  const [membersResult, tasks] = await Promise.all([
+    listProjectMembersDomain(ctx, serviceCtx, project._id),
+    ctx.db
+      .query('tasks')
+      .withIndex('by_project_number', (q) => q.eq('projectId', project._id))
+      .collect(),
+  ]);
+
+  const today = new Date().toISOString().slice(0, 10);
+  const fourteenDaysAgo = Date.now() - 14 * 86_400_000;
+
+  const buckets = new Map<
+    string,
+    {
+      profileId: Id<'profiles'>;
+      userId: Id<'users'>;
+      displayName: string;
+      role: string;
+      openCount: number;
+      inProgressCount: number;
+      inReviewCount: number;
+      urgentHighCount: number;
+      overdueCount: number;
+      doneLast14DaysCount: number;
+    }
+  >();
+
+  for (const m of membersResult.members) {
+    buckets.set(m.profileId, {
+      profileId: m.profileId,
+      userId: m.userId,
+      displayName: m.displayName,
+      role: m.role,
+      openCount: 0,
+      inProgressCount: 0,
+      inReviewCount: 0,
+      urgentHighCount: 0,
+      overdueCount: 0,
+      doneLast14DaysCount: 0,
+    });
+  }
+
+  let unassignedOpenCount = 0;
+  let unassignedUrgentHighCount = 0;
+
+  for (const t of tasks) {
+    if (t.status === 'draft') continue;
+    const isClosed = t.status === 'done' || t.status === 'cancelled';
+
+    if (!t.assigneeId) {
+      if (!isClosed) {
+        unassignedOpenCount++;
+        if (t.priority === 'urgent' || t.priority === 'high') unassignedUrgentHighCount++;
+      }
+      continue;
+    }
+
+    let bucket = buckets.get(t.assigneeId);
+    if (!bucket) {
+      const profile = await ctx.db.get(t.assigneeId);
+      if (!profile) continue;
+      bucket = {
+        profileId: profile._id,
+        userId: profile.userId,
+        displayName: profile.displayName,
+        role: 'member',
+        openCount: 0,
+        inProgressCount: 0,
+        inReviewCount: 0,
+        urgentHighCount: 0,
+        overdueCount: 0,
+        doneLast14DaysCount: 0,
+      };
+      buckets.set(t.assigneeId, bucket);
+    }
+
+    if (t.status === 'done' && t.completedAt && t.completedAt >= fourteenDaysAgo) {
+      bucket.doneLast14DaysCount++;
+    }
+    if (!isClosed) {
+      bucket.openCount++;
+      if (t.status === 'in_progress') bucket.inProgressCount++;
+      if (t.status === 'in_review') bucket.inReviewCount++;
+      if (t.priority === 'urgent' || t.priority === 'high') bucket.urgentHighCount++;
+      if (t.dueDate && t.dueDate < today) bucket.overdueCount++;
+    }
+  }
+
+  const members: MemberWorkloadEntry[] = [...buckets.values()]
+    .map((b) => {
+      const loadLevel: MemberWorkloadEntry['loadLevel'] =
+        b.openCount >= 6 || b.inProgressCount >= 3 || b.urgentHighCount >= 3
+          ? 'overloaded'
+          : b.openCount >= 2 || b.inProgressCount >= 1
+            ? 'balanced'
+            : 'light';
+      return { ...b, loadLevel };
+    })
+    .sort((a, b) => b.openCount - a.openCount || b.inProgressCount - a.inProgressCount);
+
+  return {
+    projectId: project._id,
+    members,
+    unassignedOpenCount,
+    unassignedUrgentHighCount,
+  };
+}
 
 export async function getProjectBriefDomain(
   ctx: QueryCtx,
@@ -173,7 +304,7 @@ export async function getProjectReportDomain(
   const endMs = input.endDate ? Date.parse(`${input.endDate}T23:59:59.999Z`) : Number.MAX_SAFE_INTEGER;
   const today = new Date().toISOString().slice(0, 10);
 
-  const [allTasks, prs, blockersResult, cycles, milestones, recentActivity, latestUpdates] =
+  const [allTasks, prs, blockersResult, cycles, milestones, recentActivity, latestUpdates, workload] =
     await Promise.all([
       ctx.db
         .query('tasks')
@@ -195,6 +326,7 @@ export async function getProjectReportDomain(
         .withIndex('by_project', (q) => q.eq('projectId', project._id))
         .order('desc')
         .take(1),
+      getProjectWorkloadDomain(ctx, serviceCtx, project._id),
     ]);
 
   const reportGoals = project.goals ?? [];
@@ -287,6 +419,7 @@ export async function getProjectReportDomain(
       blockedCount: blockersResult.blockedTasks.length,
       pendingDraftsCount: totals.draft,
     },
+    memberWorkload: workload.members,
     recentActivity,
   };
 }

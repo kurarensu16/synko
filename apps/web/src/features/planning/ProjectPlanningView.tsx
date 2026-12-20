@@ -4,6 +4,7 @@ import type { Id } from '@convex/_generated/dataModel';
 import {
   ArrowRight,
   CalendarBlank,
+  ChartBarHorizontal,
   CheckCircle,
   Flag,
   Play,
@@ -14,6 +15,8 @@ import {
 import { useMutation, useQuery } from 'convex/react';
 import { useState, type FormEvent } from 'react';
 import { formatConvexError, nativeSelectStyle } from '../../lib/format';
+import { MemberWorkloadStrip } from './MemberWorkloadStrip';
+import { ProjectRoadmapView } from './ProjectRoadmapView';
 
 interface ProjectPlanningViewProps {
   organizationId: Id<'organizations'>;
@@ -35,7 +38,7 @@ export function ProjectPlanningView({
   onOpenBoardForCycle,
   onOpenBoardForMilestone,
 }: ProjectPlanningViewProps) {
-  const [subTab, setSubTab] = useState<'cycles' | 'milestones'>('cycles');
+  const [subTab, setSubTab] = useState<'cycles' | 'milestones' | 'roadmap'>('cycles');
   const cycles = useQuery(api.api.projects.listCycles, { organizationId, projectId });
   const milestones = useQuery(api.api.projects.listMilestones, { organizationId, projectId });
 
@@ -159,6 +162,16 @@ export function ProjectPlanningView({
               <Flag size={14} />
               Milestones ({milestones?.length ?? 0})
             </Button>
+            <Button
+              size="xs"
+              h="28px"
+              bg={subTab === 'roadmap' ? 'bg.surface.active' : 'transparent'}
+              color={subTab === 'roadmap' ? 'fg.default' : 'fg.secondary'}
+              onClick={() => setSubTab('roadmap')}
+            >
+              <ChartBarHorizontal size={14} />
+              Roadmap
+            </Button>
           </HStack>
 
           {subTab === 'cycles' ? (
@@ -172,7 +185,7 @@ export function ProjectPlanningView({
               <Plus size={14} />
               New Cycle
             </Button>
-          ) : (
+          ) : subTab === 'milestones' ? (
             <Button
               size="xs"
               bg="accent.solid"
@@ -183,11 +196,20 @@ export function ProjectPlanningView({
               <Plus size={14} />
               New Milestone
             </Button>
-          )}
+          ) : null}
         </HStack>
       </Flex>
 
-      {subTab === 'cycles' ? (
+      <MemberWorkloadStrip organizationId={organizationId} projectId={projectId} />
+
+      {subTab === 'roadmap' ? (
+        <ProjectRoadmapView
+          cycles={cycles ?? []}
+          milestones={milestones ?? []}
+          onOpenBoardForCycle={onOpenBoardForCycle}
+          onOpenBoardForMilestone={onOpenBoardForMilestone}
+        />
+      ) : subTab === 'cycles' ? (
         <VStack align="stretch" gap="18px">
           {/* New Cycle Form */}
           {showCycleForm ? (
