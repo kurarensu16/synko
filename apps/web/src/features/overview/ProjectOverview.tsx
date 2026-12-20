@@ -19,6 +19,7 @@ import { useMutation, useQuery } from 'convex/react';
 import { useEffect, useMemo, useState } from 'react';
 import { ActorBadge } from '../../components/ActorBadge';
 import { MemberPresenceStrip } from '../../components/MemberPresenceStrip';
+import { ProjectLifecyclePanels } from './ProjectLifecyclePanels';
 import { ProjectMembersCard } from './ProjectMembersCard';
 import { PriorityIcon } from '../../components/icons/PriorityIcon';
 import { StatusIcon } from '../../components/icons/StatusIcon';
@@ -31,6 +32,7 @@ import {
 interface ProjectOverviewProps {
   organizationId: Id<'organizations'>;
   projectId: Id<'projects'>;
+  canWrite?: boolean;
   canEdit?: boolean;
   canInvite?: boolean;
   onOpenTask: (taskKey: string) => void;
@@ -82,6 +84,7 @@ const STATUS_BADGE: Record<
 export function ProjectOverview({
   organizationId,
   projectId,
+  canWrite = false,
   canEdit = false,
   canInvite = false,
   onOpenTask,
@@ -1054,6 +1057,27 @@ export function ProjectOverview({
           </Box>
         </VStack>
       </Flex>
+
+      <Box mt="14px">
+        <ProjectLifecyclePanels
+          organizationId={organizationId}
+          projectId={projectId}
+          projectName={brief.project.name}
+          projectStatus={brief.project.status}
+          health={brief.project.health}
+          leadProfileId={brief.project.lead?.profileId ?? null}
+          goals={brief.project.goals}
+          retrospectiveDocId={brief.project.retrospectiveDocId}
+          canWrite={canWrite || canEdit}
+          canAdmin={canEdit}
+          stats={{
+            total: stats.total,
+            done: stats.done,
+            cancelled: stats.cancelled,
+          }}
+          onOpenDocument={onOpenDocument}
+        />
+      </Box>
 
       <Box mt="14px">
         <ProjectMembersCard organizationId={organizationId} projectId={projectId} />

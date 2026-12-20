@@ -9,6 +9,7 @@ import {
 } from '@phosphor-icons/react';
 import { useMutation, useQuery } from 'convex/react';
 import { useMemo, useState, type FormEvent } from 'react';
+import type { ProjectTemplate, ProjectVisibility } from '@synko/shared';
 import { api } from '@convex/_generated/api';
 import type { Id } from '@convex/_generated/dataModel';
 import { ActorBadge } from '../../components/ActorBadge';
@@ -89,6 +90,8 @@ export function WorkspaceOverview({
   const [name, setName] = useState('');
   const [key, setKey] = useState('');
   const [description, setDescription] = useState('');
+  const [template, setTemplate] = useState<ProjectTemplate>('blank');
+  const [visibility, setVisibility] = useState<ProjectVisibility>('private');
   const [error, setError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
@@ -144,10 +147,14 @@ export function WorkspaceOverview({
         name: name.trim(),
         ...(key.trim() ? { key: key.trim().toUpperCase() } : {}),
         description: description.trim(),
+        visibility,
+        template,
       });
       setName('');
       setKey('');
       setDescription('');
+      setTemplate('blank');
+      setVisibility('private');
       setCreating(false);
       onSelectProject(created.id);
     } catch (err) {
@@ -268,6 +275,65 @@ export function WorkspaceOverview({
                 onChange={(e) => setDescription(e.target.value)}
               />
             </Box>
+            <Flex gap="16px" wrap="wrap" mb="14px">
+              <Box>
+                <Text fontSize="11.5px" color="fg.secondary" mb="5px">
+                  Kickoff Template
+                </Text>
+                <HStack gap="6px" wrap="wrap">
+                  {(
+                    [
+                      { id: 'blank', label: 'Blank' },
+                      { id: 'software_feature', label: 'Software Feature' },
+                      { id: 'school_group', label: 'School / Group Project' },
+                    ] as const
+                  ).map((opt) => (
+                    <Button
+                      key={opt.id}
+                      type="button"
+                      size="xs"
+                      h="26px"
+                      variant="ghost"
+                      bg={template === opt.id ? 'accent.subtle' : 'bg.input'}
+                      border="1px solid"
+                      borderColor={template === opt.id ? 'accent.border' : 'border.subtle'}
+                      color={template === opt.id ? 'accent.solid' : 'fg.secondary'}
+                      onClick={() => setTemplate(opt.id)}
+                    >
+                      {opt.label}
+                    </Button>
+                  ))}
+                </HStack>
+              </Box>
+              <Box>
+                <Text fontSize="11.5px" color="fg.secondary" mb="5px">
+                  Visibility
+                </Text>
+                <HStack gap="6px">
+                  {(
+                    [
+                      { id: 'private', label: 'Private (members only)' },
+                      { id: 'workspace', label: 'Workspace' },
+                    ] as const
+                  ).map((opt) => (
+                    <Button
+                      key={opt.id}
+                      type="button"
+                      size="xs"
+                      h="26px"
+                      variant="ghost"
+                      bg={visibility === opt.id ? 'bg.surface.active' : 'bg.input'}
+                      border="1px solid"
+                      borderColor={visibility === opt.id ? 'border.default' : 'border.subtle'}
+                      color={visibility === opt.id ? 'fg.default' : 'fg.secondary'}
+                      onClick={() => setVisibility(opt.id)}
+                    >
+                      {opt.label}
+                    </Button>
+                  ))}
+                </HStack>
+              </Box>
+            </Flex>
             {error ? (
               <Text fontSize="12px" color="priority.urgent" mb="10px">
                 {error}

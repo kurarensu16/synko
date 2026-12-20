@@ -126,6 +126,14 @@ export function formatActivitySummary(
       return { text: `created project ${label}`.trim() };
     case 'project.updated':
       return { text: 'updated project settings' };
+    case 'project.status_update_posted':
+      return { text: `posted health update (${str('health') || 'on_track'})` };
+    case 'project.goals_updated':
+      return {
+        text: `updated project goals (${num('completedCount') ?? 0}/${num('totalCount') ?? 0} met)`,
+      };
+    case 'project.closed':
+      return { text: 'closed project and captured final metrics' };
     case 'pr.opened':
       return { text: `opened PR #${num('number') ?? ''} ${label}`.trim() };
     case 'pr.merged':
