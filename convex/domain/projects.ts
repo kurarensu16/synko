@@ -3,7 +3,9 @@ import {
   deriveProjectKey,
   isValidProjectKey,
   slugify,
+  type ProjectHealth,
   type ProjectStatus,
+  type ProjectTemplate,
   type ProjectVisibility,
 } from '@synko/shared';
 import { v } from 'convex/values';
@@ -21,10 +23,12 @@ import {
 import {
   cycleStatusValidator,
   milestoneStatusValidator,
+  projectHealthValidator,
   projectStatusValidator,
   serviceCtxValidator,
 } from '../lib/validators';
 import { listCyclesDomain, listMilestonesDomain } from './planning';
+import { postProjectUpdateDomain, seedProjectTemplateDomain } from './projectLifecycle';
 
 export async function listProjectsDomain(
   ctx: QueryCtx,
@@ -79,6 +83,13 @@ export async function listProjectsDomain(
         description: project.description,
         status: project.status,
         visibility: project.visibility ?? 'workspace',
+        health: project.health ?? 'on_track',
+        leadId: project.leadId ?? null,
+        goalProgress: {
+          completed: (project.goals ?? []).filter((g) => g.done).length,
+          total: (project.goals ?? []).length,
+        },
+        closedAt: project.closedAt ?? null,
         myRole: getEffectiveRole(serviceCtx, project._id),
         startDate: project.startDate ?? null,
         targetDate: project.targetDate ?? null,
@@ -110,6 +121,8 @@ export async function createProjectDomain(
     description?: string;
     status?: 'planning' | 'active' | 'on_hold';
     visibility?: ProjectVisibility;
+    template?: ProjectTemplate;
+    leadId?: Id<'profiles'>;
     startDate?: string;
     targetDate?: string;
   },
@@ -181,6 +194,8 @@ export async function createProjectDomain(
 
   const now = Date.now();
   const visibility: ProjectVisibility = input.visibility ?? 'private';
+  const template: ProjectTemplate = input.template ?? 'blank';
+  const leadId = input.leadId ?? serviceCtx.profileId;
   const projectId = await ctx.db.insert('projects', {
     organizationId: serviceCtx.organizationId,
     key,
@@ -189,6 +204,8 @@ export async function createProjectDomain(
     description,
     status: input.status ?? 'active',
     visibility,
+    leadId,
+    health: 'on_track',
     nextTaskNumber: 1,
     ...(input.startDate ? { startDate: input.startDate } : {}),
     ...(input.targetDate ? { targetDate: input.targetDate } : {}),
@@ -206,12 +223,25 @@ export async function createProjectDomain(
     joinedAt: now,
   });
 
+  const seededGoals =
+    template !== 'blank'
+      ? await seedProjectTemplateDomain(ctx, serviceCtx, {
+          projectId,
+          projectName: name,
+          template,
+        })
+      : [];
+
+  if (seededGoals.length > 0) {
+    await ctx.db.patch(projectId, { goals: seededGoals });
+  }
+
   await recordActivity(ctx, serviceCtx, {
     projectId,
     action: 'project.created',
     entityType: 'project',
     entityId: projectId,
-    metadata: { key, name, slug, visibility },
+    metadata: { key, name, slug, visibility, template },
   });
 
   return {
@@ -222,6 +252,10 @@ export async function createProjectDomain(
     description,
     status: input.status ?? 'active',
     visibility,
+    health: 'on_track' as ProjectHealth,
+    leadId,
+    template,
+    goalsCount: seededGoals.length,
     createdAt: now,
     updatedAt: now,
   };
@@ -236,6 +270,8 @@ export async function updateProjectDomain(
     description?: string;
     status?: ProjectStatus;
     visibility?: ProjectVisibility;
+    leadId?: Id<'profiles'> | null;
+    health?: ProjectHealth;
     startDate?: string | null;
     targetDate?: string | null;
   },
@@ -272,6 +308,31 @@ export async function updateProjectDomain(
   if (input.visibility !== undefined) {
     patch.visibility = input.visibility;
     changedFields.push('visibility');
+  }
+  if (input.leadId !== undefined) {
+    if (input.leadId === null) {
+      patch.leadId = undefined;
+    } else {
+      const leadProfile = await ctx.db.get(input.leadId);
+      if (!leadProfile) {
+        throw appError('VALIDATION_ERROR', 'Selected project lead not found.');
+      }
+      const leadMember = await ctx.db
+        .query('organizationMembers')
+        .withIndex('by_org_user', (q) =>
+          q.eq('organizationId', serviceCtx.organizationId).eq('userId', leadProfile.userId),
+        )
+        .unique();
+      if (!leadMember) {
+        throw appError('VALIDATION_ERROR', 'Project lead must belong to this workspace.');
+      }
+      patch.leadId = input.leadId;
+    }
+    changedFields.push('leadId');
+  }
+  if (input.health !== undefined) {
+    patch.health = input.health;
+    changedFields.push('health');
   }
   if (input.startDate !== undefined) {
     patch.startDate = input.startDate === null ? undefined : input.startDate;
@@ -377,6 +438,12 @@ export async function deleteProjectDomain(
     .collect();
   for (const pm of projMembers) await ctx.db.delete(pm._id);
 
+  const statusUpdates = await ctx.db
+    .query('projectStatusUpdates')
+    .withIndex('by_project', (q) => q.eq('projectId', project._id))
+    .collect();
+  for (const u of statusUpdates) await ctx.db.delete(u._id);
+
   const docs = await ctx.db
     .query('documents')
     .withIndex('by_project_updated', (q) => q.eq('projectId', project._id))
@@ -452,5 +519,19 @@ export const listCyclesInternal = internalQuery({
       projectId: args.projectId,
       ...(args.status ? { status: args.status } : {}),
     });
+  },
+});
+
+export const postProjectUpdateInternal = internalMutation({
+  args: {
+    serviceCtx: serviceCtxValidator,
+    projectId: v.id('projects'),
+    health: projectHealthValidator,
+    summary: v.string(),
+    riskNote: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const { serviceCtx, ...input } = args;
+    return await postProjectUpdateDomain(ctx, serviceCtx, input);
   },
 });

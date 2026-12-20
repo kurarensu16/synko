@@ -1027,6 +1027,7 @@ function AuthenticatedWorkbench() {
             <ProjectOverview
               organizationId={activeOrg.id}
               projectId={view.projectId}
+              canWrite={(activeProject?.myRole ?? activeOrg.role) !== 'viewer'}
               canEdit={
                 (activeProject?.myRole ?? activeOrg.role) === 'owner' ||
                 (activeProject?.myRole ?? activeOrg.role) === 'admin'

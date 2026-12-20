@@ -7,6 +7,12 @@ export type ProjectVisibility = (typeof PROJECT_VISIBILITIES)[number];
 export const PROJECT_ROLES = ['admin', 'member', 'viewer'] as const;
 export type ProjectRole = (typeof PROJECT_ROLES)[number];
 
+export const PROJECT_HEALTH_STATUSES = ['on_track', 'at_risk', 'off_track'] as const;
+export type ProjectHealth = (typeof PROJECT_HEALTH_STATUSES)[number];
+
+export const PROJECT_TEMPLATES = ['blank', 'software_feature', 'school_group'] as const;
+export type ProjectTemplate = (typeof PROJECT_TEMPLATES)[number];
+
 export const PROJECT_STATUSES = [
   'planning',
   'active',
@@ -95,6 +101,10 @@ export const SECURITY_LIMITS = {
   MAX_DOCUMENT_CONTENT_LENGTH: 200_000,
   MAX_PROJECT_NAME_LENGTH: 120,
   MAX_PROJECT_DESCRIPTION_LENGTH: 10_000,
+  MAX_PROJECT_GOALS: 15,
+  MAX_GOAL_TITLE_LENGTH: 160,
+  MAX_STATUS_UPDATE_SUMMARY_LENGTH: 2_000,
+  MAX_STATUS_UPDATE_RISK_LENGTH: 1_000,
   MAX_PAGE_LIMIT: 100,
   MAX_BULK_IMPORT_TASKS: 100,
   MAX_MCP_BULK_CREATE_TASKS: 50,

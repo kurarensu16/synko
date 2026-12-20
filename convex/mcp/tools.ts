@@ -390,6 +390,22 @@ export const MCP_TOOL_DEFINITIONS: McpToolDefinition[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'post_project_update',
+    description:
+      'Post a timestamped project health check-in (on_track | at_risk | off_track) with summary and optional risk note. Requires projects:write scope.',
+    inputSchema: {
+      type: 'object',
+      required: ['project_id', 'health', 'summary'],
+      properties: {
+        project_id: { type: 'string', description: 'Synko project ID' },
+        health: { type: 'string', enum: ['on_track', 'at_risk', 'off_track'] },
+        summary: { type: 'string', minLength: 1, maxLength: 2000 },
+        risk_note: { type: 'string', maxLength: 1000 },
+      },
+      additionalProperties: false,
+    },
+  },
 ];
 
 const listProjectsArgs = z.object({ status: projectStatusSchema.optional() });
@@ -445,6 +461,12 @@ const linkTaskDocumentArgs = z.object({
   action: z.enum(['add', 'remove']),
   task_ref: z.string().trim().min(1).max(64),
   document_id: entityIdSchema,
+});
+const postProjectUpdateArgs = z.object({
+  project_id: entityIdSchema,
+  health: z.enum(['on_track', 'at_risk', 'off_track']),
+  summary: z.string().trim().min(1).max(2000),
+  risk_note: z.string().trim().max(1000).optional(),
 });
 const bulkCreateTasksArgs = z.object({
   project_id: entityIdSchema,
@@ -769,6 +791,18 @@ export async function callMcpTool(
           serviceCtx: sCtx,
           taskRef: parsed.task_ref,
           body: parsed.body,
+        });
+        return formatSuccess(res);
+      }
+
+      case 'post_project_update': {
+        const parsed = postProjectUpdateArgs.parse(argsObj);
+        const res = await ctx.runMutation(internal.domain.projects.postProjectUpdateInternal, {
+          serviceCtx: sCtx,
+          projectId: parsed.project_id as Id<'projects'>,
+          health: parsed.health,
+          summary: parsed.summary,
+          ...(parsed.risk_note ? { riskNote: parsed.risk_note } : {}),
         });
         return formatSuccess(res);
       }

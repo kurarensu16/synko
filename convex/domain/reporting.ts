@@ -28,29 +28,42 @@ export async function getProjectBriefDomain(
   if (!canReadDocs) redactedSections.push('documents');
   if (!canReadGithub) redactedSections.push('github');
 
-  const [tasks, docs, repos, blockersResult, recentActivity] = await Promise.all([
-    ctx.db
-      .query('tasks')
-      .withIndex('by_project_number', (q) => q.eq('projectId', project._id))
-      .collect(),
-    canReadDocs
-      ? ctx.db
-          .query('documents')
-          .withIndex('by_project_updated', (q) => q.eq('projectId', project._id))
-          .order('desc')
-          .take(25)
-      : Promise.resolve([]),
-    canReadGithub
-      ? ctx.db
-          .query('githubRepositories')
-          .withIndex('by_project', (q) => q.eq('projectId', project._id))
-          .collect()
-      : Promise.resolve([]),
-    canReadTasks
-      ? getProjectBlockersDomain(ctx, serviceCtx, project._id)
-      : Promise.resolve({ blockedTasks: [] }),
-    listProjectActivityDomain(ctx, serviceCtx, { projectId: project._id, limit: 10 }),
-  ]);
+  const [tasks, docs, repos, blockersResult, recentActivity, leadProfile, latestUpdates] =
+    await Promise.all([
+      ctx.db
+        .query('tasks')
+        .withIndex('by_project_number', (q) => q.eq('projectId', project._id))
+        .collect(),
+      canReadDocs
+        ? ctx.db
+            .query('documents')
+            .withIndex('by_project_updated', (q) => q.eq('projectId', project._id))
+            .order('desc')
+            .take(25)
+        : Promise.resolve([]),
+      canReadGithub
+        ? ctx.db
+            .query('githubRepositories')
+            .withIndex('by_project', (q) => q.eq('projectId', project._id))
+            .collect()
+        : Promise.resolve([]),
+      canReadTasks
+        ? getProjectBlockersDomain(ctx, serviceCtx, project._id)
+        : Promise.resolve({ blockedTasks: [] }),
+      listProjectActivityDomain(ctx, serviceCtx, { projectId: project._id, limit: 10 }),
+      project.leadId ? ctx.db.get(project.leadId) : Promise.resolve(null),
+      ctx.db
+        .query('projectStatusUpdates')
+        .withIndex('by_project', (q) => q.eq('projectId', project._id))
+        .order('desc')
+        .take(1),
+    ]);
+
+  const latestUpdateDoc = latestUpdates[0] ?? null;
+  const latestUpdateAuthor = latestUpdateDoc
+    ? await ctx.db.get(latestUpdateDoc.authorProfileId)
+    : null;
+  const goals = project.goals ?? [];
 
   const statistics = {
     total: tasks.filter((t) => t.status !== 'draft').length,
@@ -91,9 +104,36 @@ export async function getProjectBriefDomain(
       slug: project.slug,
       description: project.description,
       status: project.status,
+      visibility: project.visibility ?? 'workspace',
+      health: project.health ?? 'on_track',
+      lead: leadProfile
+        ? {
+            profileId: leadProfile._id,
+            displayName: leadProfile.displayName,
+            email: leadProfile.email,
+          }
+        : null,
+      goals,
+      goalsSummary: {
+        completed: goals.filter((g) => g.done).length,
+        total: goals.length,
+      },
+      closedAt: project.closedAt ?? null,
+      retrospectiveDocId: project.retrospectiveDocId ?? null,
       startDate: project.startDate ?? null,
       targetDate: project.targetDate ?? null,
     },
+    latestStatusUpdate: latestUpdateDoc
+      ? {
+          id: latestUpdateDoc._id,
+          health: latestUpdateDoc.health,
+          summary: latestUpdateDoc.summary,
+          riskNote: latestUpdateDoc.riskNote ?? null,
+          actorType: latestUpdateDoc.actorType,
+          authorName: latestUpdateAuthor?.displayName ?? 'Member',
+          createdAt: latestUpdateDoc._creationTime,
+        }
+      : null,
     statistics,
     blockedTaskCount: blockersResult.blockedTasks.length,
     documents: docs.map((d) => ({
@@ -133,23 +173,32 @@ export async function getProjectReportDomain(
   const endMs = input.endDate ? Date.parse(`${input.endDate}T23:59:59.999Z`) : Number.MAX_SAFE_INTEGER;
   const today = new Date().toISOString().slice(0, 10);
 
-  const [allTasks, prs, blockersResult, cycles, milestones, recentActivity] = await Promise.all([
-    ctx.db
-      .query('tasks')
-      .withIndex('by_project_number', (q) => q.eq('projectId', project._id))
-      .collect(),
-    ctx.db
-      .query('githubPullRequests')
-      .withIndex('by_project_state', (q) => q.eq('projectId', project._id).eq('state', 'merged'))
-      .collect(),
-    getProjectBlockersDomain(ctx, serviceCtx, project._id),
-    listCyclesDomain(ctx, serviceCtx, { projectId: project._id }),
-    listMilestonesDomain(ctx, serviceCtx, { projectId: project._id }),
-    listProjectActivityDomain(ctx, serviceCtx, {
-      projectId: project._id,
-      limit: Math.min(Math.max(input.activityLimit ?? 20, 1), 50),
-    }),
-  ]);
+  const [allTasks, prs, blockersResult, cycles, milestones, recentActivity, latestUpdates] =
+    await Promise.all([
+      ctx.db
+        .query('tasks')
+        .withIndex('by_project_number', (q) => q.eq('projectId', project._id))
+        .collect(),
+      ctx.db
+        .query('githubPullRequests')
+        .withIndex('by_project_state', (q) => q.eq('projectId', project._id).eq('state', 'merged'))
+        .collect(),
+      getProjectBlockersDomain(ctx, serviceCtx, project._id),
+      listCyclesDomain(ctx, serviceCtx, { projectId: project._id }),
+      listMilestonesDomain(ctx, serviceCtx, { projectId: project._id }),
+      listProjectActivityDomain(ctx, serviceCtx, {
+        projectId: project._id,
+        limit: Math.min(Math.max(input.activityLimit ?? 20, 1), 50),
+      }),
+      ctx.db
+        .query('projectStatusUpdates')
+        .withIndex('by_project', (q) => q.eq('projectId', project._id))
+        .order('desc')
+        .take(1),
+    ]);
+
+  const reportGoals = project.goals ?? [];
+  const latestUpdate = latestUpdates[0] ?? null;
 
   const tasks = allTasks.filter((t) => {
     if (input.cycleId && t.cycleId !== input.cycleId) return false;
@@ -200,6 +249,19 @@ export async function getProjectReportDomain(
       key: project.key,
       name: project.name,
       status: project.status,
+      health: project.health ?? 'on_track',
+      goalsSummary: {
+        completed: reportGoals.filter((g) => g.done).length,
+        total: reportGoals.length,
+      },
+      latestStatusUpdate: latestUpdate
+        ? {
+            health: latestUpdate.health,
+            summary: latestUpdate.summary,
+            riskNote: latestUpdate.riskNote ?? null,
+            createdAt: latestUpdate._creationTime,
+          }
+        : null,
     },
     window: {
       startDate: input.startDate ?? null,

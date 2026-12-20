@@ -11,6 +11,8 @@ import {
   notificationTypeValidator,
   orgRoleValidator,
   prStateValidator,
+  projectGoalValidator,
+  projectHealthValidator,
   projectRoleValidator,
   projectStatusValidator,
   projectVisibilityValidator,
@@ -104,6 +106,11 @@ export default defineSchema({
     description: v.string(),
     status: projectStatusValidator,
     visibility: v.optional(projectVisibilityValidator),
+    leadId: v.optional(v.id('profiles')),
+    health: v.optional(projectHealthValidator),
+    goals: v.optional(v.array(projectGoalValidator)),
+    closedAt: v.optional(v.number()),
+    retrospectiveDocId: v.optional(v.id('documents')),
     nextTaskNumber: v.number(),
     startDate: v.optional(v.string()),
     targetDate: v.optional(v.string()),
@@ -113,6 +120,19 @@ export default defineSchema({
     .index('by_org_status', ['organizationId', 'status'])
     .index('by_org_key', ['organizationId', 'key'])
     .index('by_org_slug', ['organizationId', 'slug']),
+
+  projectStatusUpdates: defineTable({
+    organizationId: v.id('organizations'),
+    projectId: v.id('projects'),
+    health: projectHealthValidator,
+    summary: v.string(),
+    riskNote: v.optional(v.string()),
+    authorProfileId: v.id('profiles'),
+    actorType: actorTypeValidator,
+    mcpTokenId: v.optional(v.id('mcpTokens')),
+  })
+    .index('by_project', ['projectId'])
+    .index('by_org', ['organizationId']),
 
   projectMembers: defineTable({
     organizationId: v.id('organizations'),

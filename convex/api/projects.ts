@@ -24,12 +24,21 @@ import {
   removeProjectMemberDomain,
   updateProjectMemberRoleDomain,
 } from '../domain/projectMembers';
+import {
+  closeProjectDomain,
+  listProjectUpdatesDomain,
+  postProjectUpdateDomain,
+  updateProjectGoalsDomain,
+} from '../domain/projectLifecycle';
 import { requireUserContext } from '../lib/context';
 import {
   cycleStatusValidator,
   milestoneStatusValidator,
+  projectGoalValidator,
+  projectHealthValidator,
   projectRoleValidator,
   projectStatusValidator,
+  projectTemplateValidator,
   projectVisibilityValidator,
 } from '../lib/validators';
 
@@ -52,6 +61,8 @@ export const create = mutation({
     description: v.optional(v.string()),
     status: v.optional(v.union(v.literal('planning'), v.literal('active'), v.literal('on_hold'))),
     visibility: v.optional(projectVisibilityValidator),
+    template: v.optional(projectTemplateValidator),
+    leadId: v.optional(v.id('profiles')),
     startDate: v.optional(v.string()),
     targetDate: v.optional(v.string()),
   },
@@ -70,6 +81,8 @@ export const update = mutation({
     description: v.optional(v.string()),
     status: v.optional(projectStatusValidator),
     visibility: v.optional(projectVisibilityValidator),
+    leadId: v.optional(v.union(v.id('profiles'), v.null())),
+    health: v.optional(projectHealthValidator),
     startDate: v.optional(v.union(v.string(), v.null())),
     targetDate: v.optional(v.union(v.string(), v.null())),
   },
@@ -295,5 +308,62 @@ export const removeMember = mutation({
       projectId: args.projectId,
       targetUserId: args.targetUserId,
     });
+  },
+});
+
+export const listUpdates = query({
+  args: {
+    organizationId: v.optional(v.id('organizations')),
+    projectId: v.id('projects'),
+    limit: v.optional(v.number()),
+  },
+  handler: async (ctx, args) => {
+    const serviceCtx = await requireUserContext(ctx, args.organizationId);
+    return await listProjectUpdatesDomain(ctx, serviceCtx, {
+      projectId: args.projectId,
+      ...(args.limit !== undefined ? { limit: args.limit } : {}),
+    });
+  },
+});
+
+export const postUpdate = mutation({
+  args: {
+    organizationId: v.optional(v.id('organizations')),
+    projectId: v.id('projects'),
+    health: projectHealthValidator,
+    summary: v.string(),
+    riskNote: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const { organizationId, ...input } = args;
+    const serviceCtx = await requireUserContext(ctx, organizationId);
+    return await postProjectUpdateDomain(ctx, serviceCtx, input);
+  },
+});
+
+export const updateGoals = mutation({
+  args: {
+    organizationId: v.optional(v.id('organizations')),
+    projectId: v.id('projects'),
+    goals: v.array(projectGoalValidator),
+  },
+  handler: async (ctx, args) => {
+    const { organizationId, ...input } = args;
+    const serviceCtx = await requireUserContext(ctx, organizationId);
+    return await updateProjectGoalsDomain(ctx, serviceCtx, input);
+  },
+});
+
+export const closeProject = mutation({
+  args: {
+    organizationId: v.optional(v.id('organizations')),
+    projectId: v.id('projects'),
+    generateRetrospective: v.optional(v.boolean()),
+    lessonsLearned: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const { organizationId, ...input } = args;
+    const serviceCtx = await requireUserContext(ctx, organizationId);
+    return await closeProjectDomain(ctx, serviceCtx, input);
   },
 });

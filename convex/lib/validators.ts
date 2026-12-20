@@ -26,6 +26,24 @@ export const projectRoleValidator = v.union(
   v.literal('viewer'),
 );
 
+export const projectHealthValidator = v.union(
+  v.literal('on_track'),
+  v.literal('at_risk'),
+  v.literal('off_track'),
+);
+
+export const projectTemplateValidator = v.union(
+  v.literal('blank'),
+  v.literal('software_feature'),
+  v.literal('school_group'),
+);
+
+export const projectGoalValidator = v.object({
+  id: v.string(),
+  title: v.string(),
+  done: v.boolean(),
+});
+
 export const taskStatusValidator = v.union(
   v.literal('draft'),
   v.literal('backlog'),
