@@ -30,6 +30,7 @@ import type * as domain_mcpTokens from "../domain/mcpTokens.js";
 import type * as domain_notifications from "../domain/notifications.js";
 import type * as domain_organizations from "../domain/organizations.js";
 import type * as domain_planning from "../domain/planning.js";
+import type * as domain_projectLifecycle from "../domain/projectLifecycle.js";
 import type * as domain_projectMembers from "../domain/projectMembers.js";
 import type * as domain_projects from "../domain/projects.js";
 import type * as domain_reporting from "../domain/reporting.js";
@@ -77,6 +78,7 @@ declare const fullApi: ApiFromModules<{
   "domain/notifications": typeof domain_notifications;
   "domain/organizations": typeof domain_organizations;
   "domain/planning": typeof domain_planning;
+  "domain/projectLifecycle": typeof domain_projectLifecycle;
   "domain/projectMembers": typeof domain_projectMembers;
   "domain/projects": typeof domain_projects;
   "domain/reporting": typeof domain_reporting;
