@@ -62,6 +62,7 @@ export const create = mutation({
     status: v.optional(v.union(v.literal('planning'), v.literal('active'), v.literal('on_hold'))),
     visibility: v.optional(projectVisibilityValidator),
     template: v.optional(projectTemplateValidator),
+    seedDefaultLabels: v.optional(v.boolean()),
     leadId: v.optional(v.id('profiles')),
     startDate: v.optional(v.string()),
     targetDate: v.optional(v.string()),

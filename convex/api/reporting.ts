@@ -3,6 +3,7 @@ import { query } from '../_generated/server';
 import {
   getProjectBriefDomain,
   getProjectReportDomain,
+  getProjectWorkloadDomain,
 } from '../domain/reporting';
 import { requireUserContext } from '../lib/context';
 
@@ -29,5 +30,16 @@ export const getProjectReport = query({
     const { organizationId, ...input } = args;
     const serviceCtx = await requireUserContext(ctx, organizationId);
     return await getProjectReportDomain(ctx, serviceCtx, input);
+  },
+});
+
+export const getProjectWorkload = query({
+  args: {
+    organizationId: v.optional(v.id('organizations')),
+    projectId: v.id('projects'),
+  },
+  handler: async (ctx, args) => {
+    const serviceCtx = await requireUserContext(ctx, args.organizationId);
+    return await getProjectWorkloadDomain(ctx, serviceCtx, args.projectId);
   },
 });

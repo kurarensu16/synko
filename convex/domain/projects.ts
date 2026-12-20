@@ -122,6 +122,7 @@ export async function createProjectDomain(
     status?: 'planning' | 'active' | 'on_hold';
     visibility?: ProjectVisibility;
     template?: ProjectTemplate;
+    seedDefaultLabels?: boolean;
     leadId?: Id<'profiles'>;
     startDate?: string;
     targetDate?: string;
@@ -234,6 +235,26 @@ export async function createProjectDomain(
 
   if (seededGoals.length > 0) {
     await ctx.db.patch(projectId, { goals: seededGoals });
+  }
+
+  // Seed default IT triage labels (feature, bug, chore, infra) scoped to this project
+  if (input.seedDefaultLabels !== false) {
+    const starterLabels = [
+      { name: 'feature', color: '#3B82F6' },
+      { name: 'bug', color: '#F43F5E' },
+      { name: 'chore', color: '#64748B' },
+      { name: 'infra', color: '#14B8A6' },
+    ];
+    for (const lbl of starterLabels) {
+      await ctx.db.insert('labels', {
+        organizationId: serviceCtx.organizationId,
+        projectId,
+        name: lbl.name,
+        nameLower: lbl.name,
+        color: lbl.color,
+        createdBy: serviceCtx.profileId,
+      });
+    }
   }
 
   await recordActivity(ctx, serviceCtx, {
