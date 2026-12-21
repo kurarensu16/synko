@@ -3,6 +3,7 @@ import {
   findDisallowedScopes,
   hasMinRole,
   type McpTokenScope,
+  type OrgRole,
 } from '@synko/shared';
 import { v } from 'convex/values';
 import type { Id } from '../_generated/dataModel';
@@ -11,14 +12,42 @@ import { recordActivity } from '../lib/activity';
 import { resolveMcpTokenContext } from '../lib/context';
 import { generateMcpToken } from '../lib/crypto';
 import { appError } from '../lib/errors';
-import { assertOrgOwnership, assertPermission, type ServiceContext } from '../lib/permissions';
+import {
+  assertOrgOwnership,
+  assertPermission,
+  assertProjectAccess,
+  getEffectiveRole,
+  type ServiceContext,
+} from '../lib/permissions';
 import { rateLimiter } from '../lib/rateLimit';
 
-export async function listMcpTokensDomain(ctx: QueryCtx, serviceCtx: ServiceContext) {
-  assertPermission(serviceCtx, { minRole: 'viewer' });
+const ROLE_ORDER: Record<OrgRole, number> = {
+  viewer: 0,
+  member: 1,
+  admin: 2,
+  owner: 3,
+};
 
-  const canSeeAll = hasMinRole(serviceCtx.role, 'admin');
-  const tokens = canSeeAll
+export async function listMcpTokensDomain(
+  ctx: QueryCtx,
+  serviceCtx: ServiceContext,
+  input?: { projectId?: Id<'projects'> },
+) {
+  assertPermission(serviceCtx, {
+    minRole: 'viewer',
+    ...(input?.projectId ? { projectId: input.projectId } : {}),
+  });
+
+  if (input?.projectId) {
+    assertOrgOwnership(await ctx.db.get(input.projectId), serviceCtx, 'Project');
+  }
+
+  const effectiveRole = input?.projectId
+    ? getEffectiveRole(serviceCtx, input.projectId)
+    : serviceCtx.role;
+  const canSeeAll = hasMinRole(effectiveRole, 'admin');
+
+  const rawTokens = canSeeAll
     ? await ctx.db
         .query('mcpTokens')
         .withIndex('by_org', (q) => q.eq('organizationId', serviceCtx.organizationId))
@@ -30,11 +59,29 @@ export async function listMcpTokensDomain(ctx: QueryCtx, serviceCtx: ServiceCont
         )
         .collect();
 
+  const tokens = input?.projectId
+    ? rawTokens.filter(
+        (t) => t.projectIds && t.projectIds.includes(input.projectId!),
+      )
+    : rawTokens;
+
+  // Resolve project keys/names once for clean badges in UI
+  const allProjects = await ctx.db
+    .query('projects')
+    .withIndex('by_org_status', (q) => q.eq('organizationId', serviceCtx.organizationId))
+    .collect();
+  const projectMap = new Map(allProjects.map((p) => [p._id, { id: p._id, key: p.key, name: p.name }]));
+
   return await Promise.all(
     tokens
       .sort((a, b) => b._creationTime - a._creationTime)
       .map(async (t) => {
         const owner = await ctx.db.get(t.profileId);
+        const scopedProjects = t.projectIds
+          ? t.projectIds
+              .map((pid) => projectMap.get(pid))
+              .filter((p): p is NonNullable<typeof p> => p !== undefined)
+          : null;
         // Never return tokenHash or raw token
         return {
           id: t._id,
@@ -42,6 +89,7 @@ export async function listMcpTokensDomain(ctx: QueryCtx, serviceCtx: ServiceCont
           tokenPrefix: t.tokenPrefix,
           scopes: t.scopes,
           projectIds: t.projectIds ?? null,
+          projects: scopedProjects,
           owner: owner ? { id: owner._id, displayName: owner.displayName, email: owner.email } : null,
           expiresAt: t.expiresAt ?? null,
           lastUsedAt: t.lastUsedAt ?? null,
@@ -77,11 +125,31 @@ export async function createMcpTokenDomain(
     throw appError('VALIDATION_ERROR', 'At least one scope must be selected.');
   }
 
-  const disallowed = findDisallowedScopes(serviceCtx.role, uniqueScopes);
+  // Verify every projectId in optional allowlist belongs to this organization & caller has access
+  let validProjectIds: Id<'projects'>[] | undefined;
+  let effectiveRoleForScopes: OrgRole = serviceCtx.role;
+  if (input.projectIds && input.projectIds.length > 0) {
+    const uniqueProjectIds = Array.from(new Set(input.projectIds));
+    let lowestRole: OrgRole | null = null;
+    for (const pid of uniqueProjectIds) {
+      assertOrgOwnership(await ctx.db.get(pid), serviceCtx, 'Project');
+      assertProjectAccess(serviceCtx, pid);
+      const projRole = getEffectiveRole(serviceCtx, pid);
+      if (lowestRole === null || ROLE_ORDER[projRole] < ROLE_ORDER[lowestRole]) {
+        lowestRole = projRole;
+      }
+    }
+    validProjectIds = uniqueProjectIds;
+    if (lowestRole !== null) {
+      effectiveRoleForScopes = lowestRole;
+    }
+  }
+
+  const disallowed = findDisallowedScopes(effectiveRoleForScopes, uniqueScopes);
   if (disallowed.length > 0) {
     throw appError(
       'FORBIDDEN',
-      `Your workspace role '${serviceCtx.role}' cannot grant scopes: ${disallowed.join(', ')}.`,
+      `Your role '${effectiveRoleForScopes}' cannot grant scopes: ${disallowed.join(', ')}.`,
     );
   }
 
@@ -98,16 +166,6 @@ export async function createMcpTokenDomain(
       'CONFLICT',
       `Maximum of ${SECURITY_LIMITS.MAX_ACTIVE_MCP_TOKENS_PER_USER} active MCP tokens reached. Revoke an unused token first.`,
     );
-  }
-
-  // Verify every projectId in optional allowlist belongs to this organization
-  let validProjectIds: Id<'projects'>[] | undefined;
-  if (input.projectIds && input.projectIds.length > 0) {
-    const uniqueProjectIds = Array.from(new Set(input.projectIds));
-    for (const pid of uniqueProjectIds) {
-      assertOrgOwnership(await ctx.db.get(pid), serviceCtx, 'Project');
-    }
-    validProjectIds = uniqueProjectIds;
   }
 
   if (input.expiresAt !== undefined && input.expiresAt <= Date.now()) {
@@ -129,10 +187,16 @@ export async function createMcpTokenDomain(
   });
 
   await recordActivity(ctx, serviceCtx, {
+    ...(validProjectIds && validProjectIds.length === 1 ? { projectId: validProjectIds[0] } : {}),
     action: 'mcp_token.created',
     entityType: 'mcp_token',
     entityId: tokenId,
-    metadata: { name, tokenPrefix, scopes: uniqueScopes },
+    metadata: {
+      name,
+      tokenPrefix,
+      scopes: uniqueScopes,
+      projectCount: validProjectIds?.length ?? null,
+    },
   });
 
   return {
@@ -158,8 +222,13 @@ export async function revokeMcpTokenDomain(
 
   const token = assertOrgOwnership(await ctx.db.get(tokenId), serviceCtx, 'MCP token');
   const isOwnerOfToken = token.userId === serviceCtx.userId;
-  if (!isOwnerOfToken && !hasMinRole(serviceCtx.role, 'admin')) {
-    throw appError('FORBIDDEN', 'Only workspace admins can revoke another member\'s token.');
+  const singleProjectId =
+    token.projectIds && token.projectIds.length === 1 ? token.projectIds[0] : undefined;
+  const isProjectAdmin =
+    singleProjectId !== undefined &&
+    hasMinRole(getEffectiveRole(serviceCtx, singleProjectId), 'admin');
+  if (!isOwnerOfToken && !hasMinRole(serviceCtx.role, 'admin') && !isProjectAdmin) {
+    throw appError('FORBIDDEN', 'Only workspace or project admins can revoke another member\'s token.');
   }
 
   if (token.revokedAt !== undefined) {

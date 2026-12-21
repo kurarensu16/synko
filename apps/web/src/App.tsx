@@ -27,6 +27,7 @@ import {
   Tray,
   UserCircle,
 } from '@phosphor-icons/react';
+import type { OrgRole } from '@synko/shared';
 import { useConvexAuth, useMutation, useQuery } from 'convex/react';
 import { useEffect, useMemo, useState } from 'react';
 import { CommandPalette, type CommandItem } from './components/CommandPalette';
@@ -93,6 +94,7 @@ type ViewState =
       docId?: Id<'documents'>;
       cycleId?: Id<'cycles'>;
       milestoneId?: Id<'milestones'>;
+      settingsSection?: 'general' | 'mcp';
     };
 
 export function App() {
@@ -1061,7 +1063,10 @@ function AuthenticatedWorkbench() {
                 setView({ kind: 'project', projectId: view.projectId, tab: 'tasks', milestoneId })
               }
               onInviteClick={() =>
-                setView({ kind: 'project', projectId: view.projectId, tab: 'settings' })
+                setView({ kind: 'project', projectId: view.projectId, tab: 'settings', settingsSection: 'general' })
+              }
+              onConnectMcp={() =>
+                setView({ kind: 'project', projectId: view.projectId, tab: 'settings', settingsSection: 'mcp' })
               }
               onNavigateTab={(tab) => setView({ kind: 'project', projectId: view.projectId, tab })}
             />
@@ -1106,7 +1111,12 @@ function AuthenticatedWorkbench() {
               projectId={view.projectId}
               onOpenTask={(key) => setOpenTaskRef(key)}
               onOpenMcpSettings={() =>
-                setView({ kind: 'workspace-settings', section: 'mcp' })
+                setView({
+                  kind: 'project',
+                  projectId: view.projectId,
+                  tab: 'settings',
+                  settingsSection: 'mcp',
+                })
               }
             />
           ) : view.tab === 'planning' ? (
@@ -1150,11 +1160,13 @@ function AuthenticatedWorkbench() {
             <ProjectSettingsView
               organizationId={activeOrg.id}
               projectId={view.projectId}
+              effectiveRole={(activeProject?.myRole ?? activeOrg.role) as OrgRole}
               canAdmin={
                 (activeProject?.myRole ?? activeOrg.role) === 'owner' ||
                 (activeProject?.myRole ?? activeOrg.role) === 'admin'
               }
               isWorkspaceOwner={activeOrg.role === 'owner'}
+              initialSection={view.settingsSection ?? 'general'}
               onProjectDeleted={() => setView({ kind: 'workspace-projects' })}
             />
           ) : (

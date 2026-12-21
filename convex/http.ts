@@ -15,7 +15,9 @@ const http = httpRouter();
 const MCP_CORS_HEADERS: Record<string, string> = {
   'access-control-allow-origin': '*',
   'access-control-allow-methods': 'POST, OPTIONS',
-  'access-control-allow-headers': 'authorization, content-type, accept, mcp-session-id',
+  'access-control-allow-headers':
+    'authorization, content-type, accept, mcp-session-id, mcp-protocol-version',
+  'access-control-expose-headers': 'mcp-protocol-version, retry-after',
   'cache-control': 'no-store',
 };
 
@@ -40,6 +42,7 @@ http.route({
         status: 200,
         headers: {
           'content-type': 'application/json',
+          'access-control-allow-origin': '*',
           'cache-control': 'no-store',
         },
       },

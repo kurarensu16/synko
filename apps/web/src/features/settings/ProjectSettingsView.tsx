@@ -1,28 +1,34 @@
 import { Box, Button, Flex, HStack, Input, Text, Textarea, VStack } from '@chakra-ui/react';
 import { api } from '@convex/_generated/api';
 import type { Id } from '@convex/_generated/dataModel';
-import { Archive, GearSix, Trash } from '@phosphor-icons/react';
-import type { ProjectStatus } from '@synko/shared';
+import { Archive, GearSix, PlugsConnected, Trash } from '@phosphor-icons/react';
+import type { OrgRole, ProjectStatus } from '@synko/shared';
 import { useMutation, useQuery } from 'convex/react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { formatConvexError, nativeSelectStyle } from '../../lib/format';
+import { McpConnectionsView } from '../mcp-settings/McpConnectionsView';
 import { ProjectMembersCard } from '../overview/ProjectMembersCard';
 
 interface ProjectSettingsViewProps {
   organizationId: Id<'organizations'>;
   projectId: Id<'projects'>;
+  effectiveRole: OrgRole;
   canAdmin: boolean;
   isWorkspaceOwner: boolean;
+  initialSection?: 'general' | 'mcp';
   onProjectDeleted: () => void;
 }
 
 export function ProjectSettingsView({
   organizationId,
   projectId,
+  effectiveRole,
   canAdmin,
   isWorkspaceOwner,
+  initialSection = 'general',
   onProjectDeleted,
 }: ProjectSettingsViewProps) {
+  const [section, setSection] = useState<'general' | 'mcp'>(initialSection);
   const brief = useQuery(api.api.reporting.getProjectBrief, { organizationId, projectId });
   const membersData = useQuery(api.api.projects.listMembers, { organizationId, projectId });
   const updateProject = useMutation(api.api.projects.update);
@@ -42,6 +48,10 @@ export function ProjectSettingsView({
   const [confirmDeleteKey, setConfirmDeleteKey] = useState('');
   const [dangerBusy, setDangerBusy] = useState(false);
   const [dangerError, setDangerError] = useState<string | null>(null);
+
+  useEffect(() => {
+    setSection(initialSection);
+  }, [initialSection, projectId]);
 
   useEffect(() => {
     if (!brief) return;
@@ -147,14 +157,65 @@ export function ProjectSettingsView({
           {brief.project.key}
         </Text>
       </HStack>
-      <Text fontSize="13.5px" color="fg.secondary" mb="22px">
-        Manage access, project-only invites, visibility, and configuration for{' '}
+      <Text fontSize="13.5px" color="fg.secondary" mb="16px">
+        Manage access, project-only invites, MCP AI agents, and configuration for{' '}
         <Text as="span" fontWeight="600" color="fg.default">
           {brief.project.name}
         </Text>
         .
       </Text>
 
+      {/* Sub-Tabs: General & Access | MCP & AI Agents */}
+      <HStack
+        gap="4px"
+        p="3px"
+        mb="20px"
+        w="fit-content"
+        bg="bg.surface"
+        border="1px solid"
+        borderColor="border.subtle"
+        borderRadius="md"
+      >
+        <Button
+          size="xs"
+          h="28px"
+          px="11px"
+          variant="ghost"
+          fontWeight={section === 'general' ? '600' : '500'}
+          bg={section === 'general' ? 'bg.surface.active' : 'transparent'}
+          color={section === 'general' ? 'fg.default' : 'fg.secondary'}
+          onClick={() => setSection('general')}
+        >
+          <GearSix size={13} />
+          General & Access
+        </Button>
+        <Button
+          size="xs"
+          h="28px"
+          px="11px"
+          variant="ghost"
+          fontWeight={section === 'mcp' ? '600' : '500'}
+          bg={section === 'mcp' ? 'bg.surface.active' : 'transparent'}
+          color={section === 'mcp' ? 'fg.default' : 'fg.secondary'}
+          onClick={() => setSection('mcp')}
+        >
+          <PlugsConnected size={13} />
+          MCP & AI Agents
+        </Button>
+      </HStack>
+
+      {section === 'mcp' ? (
+        <McpConnectionsView
+          organizationId={organizationId}
+          role={effectiveRole}
+          projectContext={{
+            id: projectId,
+            key: brief.project.key,
+            name: brief.project.name,
+          }}
+          embedded
+        />
+      ) : (
       <VStack align="stretch" gap="18px">
         {/* 1. Access, Visibility & Project-Only Invites */}
         <ProjectMembersCard organizationId={organizationId} projectId={projectId} />
@@ -385,6 +446,7 @@ export function ProjectSettingsView({
           </Box>
         ) : null}
       </VStack>
+      )}
     </Box>
   );
 }

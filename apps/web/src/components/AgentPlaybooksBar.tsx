@@ -1,12 +1,13 @@
 import { Box, Button, Flex, HStack, Text } from '@chakra-ui/react';
 import type { Id } from '@convex/_generated/dataModel';
-import { Check, Copy, TerminalWindow } from '@phosphor-icons/react';
+import { Check, Copy, PlugsConnected, TerminalWindow } from '@phosphor-icons/react';
 import { useState } from 'react';
 
 interface AgentPlaybooksBarProps {
   projectId: Id<'projects'>;
   projectKey: string;
   projectName: string;
+  onConnectMcp?: () => void;
 }
 
 interface PlaybookDef {
@@ -72,6 +73,7 @@ export function AgentPlaybooksBar({
   projectId,
   projectKey,
   projectName,
+  onConnectMcp,
 }: AgentPlaybooksBarProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [copiedId, setCopiedId] = useState<string | null>(null);
@@ -109,6 +111,12 @@ export function AgentPlaybooksBar({
             Copy prompt into Cursor, Claude, or Windsurf
           </Text>
         </HStack>
+        {onConnectMcp ? (
+          <Button size="xs" h="24px" variant="outline" onClick={onConnectMcp}>
+            <PlugsConnected size={12} />
+            Connect MCP
+          </Button>
+        ) : null}
       </Flex>
 
       <Flex gap="6px" wrap="wrap">

@@ -40,6 +40,7 @@ interface ProjectOverviewProps {
   onOpenBoardForCycle?: (cycleId: Id<'cycles'>) => void;
   onOpenBoardForMilestone?: (milestoneId: Id<'milestones'>) => void;
   onInviteClick?: () => void;
+  onConnectMcp?: () => void;
   onNavigateTab: (
     tab: 'tasks' | 'calendar' | 'drafts' | 'planning' | 'documents' | 'development' | 'activity',
   ) => void;
@@ -92,6 +93,7 @@ export function ProjectOverview({
   onOpenBoardForCycle,
   onOpenBoardForMilestone,
   onInviteClick,
+  onConnectMcp,
   onNavigateTab,
 }: ProjectOverviewProps) {
   const brief = useQuery(api.api.reporting.getProjectBrief, { organizationId, projectId });
@@ -1203,6 +1205,7 @@ export function ProjectOverview({
           projectId={projectId}
           projectKey={brief.project.key}
           projectName={brief.project.name}
+          onConnectMcp={onConnectMcp}
         />
       </Box>
     </Box>
