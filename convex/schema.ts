@@ -3,6 +3,7 @@ import { v } from 'convex/values';
 import {
   actorTypeValidator,
   cycleStatusValidator,
+  documentApprovalStatusValidator,
   documentTypeValidator,
   githubLinkSourceValidator,
   inviteRoleValidator,
@@ -16,8 +17,10 @@ import {
   projectRoleValidator,
   projectStatusValidator,
   projectVisibilityValidator,
+  taskChecklistItemValidator,
   taskPriorityValidator,
   taskStatusValidator,
+  taskTypeValidator,
   webhookDeliveryStatusValidator,
 } from './lib/validators';
 
@@ -157,6 +160,8 @@ export default defineSchema({
     searchText: v.string(),
     status: taskStatusValidator,
     priority: taskPriorityValidator,
+    taskType: v.optional(taskTypeValidator),
+    checklist: v.optional(v.array(taskChecklistItemValidator)),
     assigneeId: v.optional(v.id('profiles')),
     reporterId: v.id('profiles'),
     milestoneId: v.optional(v.id('milestones')),
@@ -205,6 +210,9 @@ export default defineSchema({
     content: v.string(),
     searchText: v.string(),
     documentType: documentTypeValidator,
+    approvalStatus: v.optional(documentApprovalStatusValidator),
+    approvedBy: v.optional(v.id('profiles')),
+    approvedAt: v.optional(v.number()),
     currentVersion: v.number(),
     createdBy: v.id('profiles'),
     updatedBy: v.id('profiles'),

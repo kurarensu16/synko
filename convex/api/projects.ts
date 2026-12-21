@@ -6,8 +6,10 @@ import {
   createMilestoneDomain,
   deleteCycleDomain,
   deleteMilestoneDomain,
+  getMilestoneReleaseReadinessDomain,
   listCyclesDomain,
   listMilestonesDomain,
+  publishMilestoneChangelogDomain,
   updateCycleDomain,
   updateMilestoneDomain,
 } from '../domain/planning';
@@ -191,6 +193,34 @@ export const deleteMilestone = mutation({
   handler: async (ctx, args) => {
     const serviceCtx = await requireUserContext(ctx, args.organizationId);
     return await deleteMilestoneDomain(ctx, serviceCtx, { milestoneId: args.milestoneId });
+  },
+});
+
+export const getMilestoneReleaseReadiness = query({
+  args: {
+    organizationId: v.optional(v.id('organizations')),
+    milestoneId: v.id('milestones'),
+  },
+  handler: async (ctx, args) => {
+    const serviceCtx = await requireUserContext(ctx, args.organizationId);
+    return await getMilestoneReleaseReadinessDomain(ctx, serviceCtx, {
+      milestoneId: args.milestoneId,
+    });
+  },
+});
+
+export const publishMilestoneChangelog = mutation({
+  args: {
+    organizationId: v.optional(v.id('organizations')),
+    milestoneId: v.id('milestones'),
+    title: v.optional(v.string()),
+  },
+  handler: async (ctx, args) => {
+    const serviceCtx = await requireUserContext(ctx, args.organizationId);
+    return await publishMilestoneChangelogDomain(ctx, serviceCtx, {
+      milestoneId: args.milestoneId,
+      ...(args.title ? { title: args.title } : {}),
+    });
   },
 });
 

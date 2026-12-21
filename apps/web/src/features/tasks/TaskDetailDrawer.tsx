@@ -5,20 +5,24 @@ import {
   ArrowElbowLeftUp,
   ChatCircle,
   Check,
+  CheckSquare,
   Copy,
   FileText,
   GitBranch,
   LinkBreak,
   PaperPlaneRight,
   Plus,
+  ShieldCheck,
   Tag,
   Trash,
   X,
 } from '@phosphor-icons/react';
 import {
   LABEL_COLOR_PALETTE,
+  type TaskChecklistKind,
   type TaskPriority,
   type TaskStatus,
+  type TaskType,
 } from '@synko/shared';
 import { useMutation, useQuery } from 'convex/react';
 import { useEffect, useState, type FormEvent } from 'react';
@@ -43,6 +47,13 @@ const STARTER_LABELS = [
   { name: 'feature', color: '#3B82F6' },
   { name: 'security', color: '#F59E0B' },
   { name: 'docs', color: '#14B8A6' },
+];
+
+const SSDLC_STARTER_CHECKS: Array<{ text: string; kind: TaskChecklistKind }> = [
+  { text: 'AuthZ & tenant/project isolation verified', kind: 'security' },
+  { text: 'Inputs validated & size limits enforced', kind: 'security' },
+  { text: 'No secrets or PII logged or exposed', kind: 'security' },
+  { text: 'Negative-path automated tests passing', kind: 'security' },
 ];
 
 export function TaskDetailDrawer({
@@ -81,6 +92,7 @@ export function TaskDetailDrawer({
 
   const createTask = useMutation(api.api.tasks.create);
   const updateTask = useMutation(api.api.tasks.update);
+  const updateChecklist = useMutation(api.api.tasks.updateChecklist);
   const removeTask = useMutation(api.api.tasks.remove);
   const reviewDraft = useMutation(api.api.tasks.reviewDraft);
   const addComment = useMutation(api.api.tasks.addComment);
@@ -101,6 +113,11 @@ export function TaskDetailDrawer({
   // Subtasks inline state
   const [subtaskTitle, setSubtaskTitle] = useState('');
   const [addingSubtask, setAddingSubtask] = useState(false);
+
+  // Acceptance & Security Checklist state
+  const [newCheckText, setNewCheckText] = useState('');
+  const [newCheckKind, setNewCheckKind] = useState<TaskChecklistKind>('acceptance');
+  const [checklistBusy, setChecklistBusy] = useState(false);
 
   // Comments state
   const [commentBody, setCommentBody] = useState('');
@@ -133,6 +150,62 @@ export function TaskDetailDrawer({
   const subtaskDoneCount = detail
     ? detail.subtasks.filter((s) => s.status === 'done').length
     : 0;
+
+  const checklistItems = detail?.task.checklist ?? [];
+  const checklistDoneCount = checklistItems.filter((c) => c.done).length;
+  const securityChecks = checklistItems.filter((c) => c.kind === 'security');
+  const securityDoneCount = securityChecks.filter((c) => c.done).length;
+
+  const saveChecklist = async (
+    nextItems: Array<{ id: string; text: string; done: boolean; kind: TaskChecklistKind }>,
+  ) => {
+    if (!detail || checklistBusy) return;
+    setChecklistBusy(true);
+    try {
+      await updateChecklist({
+        organizationId,
+        taskRef: detail.task.key,
+        checklist: nextItems,
+      });
+    } finally {
+      setChecklistBusy(false);
+    }
+  };
+
+  const handleAddCheckItem = async (e: FormEvent) => {
+    e.preventDefault();
+    if (!detail || !newCheckText.trim() || checklistItems.length >= 20) return;
+    const next = [
+      ...checklistItems,
+      {
+        id: `chk-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        text: newCheckText.trim(),
+        done: false,
+        kind: newCheckKind,
+      },
+    ];
+    setNewCheckText('');
+    await saveChecklist(next);
+  };
+
+  const handleAddSsdlcChecks = async () => {
+    if (!detail) return;
+    const existingLower = new Set(checklistItems.map((i) => i.text.toLowerCase()));
+    const toAdd = SSDLC_STARTER_CHECKS.filter(
+      (c) => !existingLower.has(c.text.toLowerCase()),
+    ).slice(0, Math.max(0, 20 - checklistItems.length));
+    if (toAdd.length === 0) return;
+    const next = [
+      ...checklistItems,
+      ...toAdd.map((c, idx) => ({
+        id: `sec-${Date.now()}-${idx}`,
+        text: c.text,
+        done: false,
+        kind: c.kind,
+      })),
+    ];
+    await saveChecklist(next);
+  };
 
   const handleAddSubtask = async (e: FormEvent) => {
     e.preventDefault();
@@ -538,6 +611,186 @@ export function TaskDetailDrawer({
                     Click to add Markdown technical notes…
                   </Box>
                 )}
+              </Box>
+
+              {/* Acceptance & Security Checklist (SDLC / SSDLC) */}
+              <Box mb="24px">
+                <Flex justify="space-between" align="center" mb="8px" gap="8px" wrap="wrap">
+                  <HStack gap="7px">
+                    <CheckSquare size={14} />
+                    <Text fontSize="12px" fontWeight="600" color="fg.secondary">
+                      Checklist ({checklistDoneCount}/{checklistItems.length})
+                    </Text>
+                    {securityChecks.length > 0 ? (
+                      <HStack
+                        gap="4px"
+                        px="6px"
+                        py="1px"
+                        borderRadius="xs"
+                        bg={
+                          securityDoneCount === securityChecks.length
+                            ? 'success.bg'
+                            : 'warning.bg'
+                        }
+                        border="1px solid"
+                        borderColor={
+                          securityDoneCount === securityChecks.length
+                            ? 'success.border'
+                            : 'warning.border'
+                        }
+                        color={
+                          securityDoneCount === securityChecks.length
+                            ? 'success.fg'
+                            : 'warning.fg'
+                        }
+                        fontFamily="mono"
+                        fontSize="10.5px"
+                      >
+                        <ShieldCheck size={11} />
+                        <Text>
+                          {securityDoneCount}/{securityChecks.length} SSDLC
+                        </Text>
+                      </HStack>
+                    ) : null}
+                  </HStack>
+                  {checklistItems.length < 20 ? (
+                    <Button
+                      size="xs"
+                      h="22px"
+                      px="7px"
+                      variant="outline"
+                      fontSize="11px"
+                      disabled={checklistBusy}
+                      onClick={() => void handleAddSsdlcChecks()}
+                    >
+                      <ShieldCheck size={11} />+ Add SSDLC checks
+                    </Button>
+                  ) : null}
+                </Flex>
+
+                {checklistItems.length > 0 ? (
+                  <VStack
+                    align="stretch"
+                    bg="bg.input"
+                    border="1px solid"
+                    borderColor="border.subtle"
+                    borderRadius="md"
+                    gap="0"
+                    mb="8px"
+                  >
+                    {checklistItems.map((item, idx, arr) => (
+                      <Flex
+                        key={item.id}
+                        px="10px"
+                        py="7px"
+                        align="center"
+                        justify="space-between"
+                        gap="8px"
+                        borderBottom={idx < arr.length - 1 ? '1px solid' : 'none'}
+                        borderColor="border.subtle"
+                        _hover={{ bg: 'bg.surface.hover' }}
+                      >
+                        <HStack gap="8px" minW="0" flex="1">
+                          <Button
+                            size="xs"
+                            variant="outline"
+                            w="18px"
+                            minW="18px"
+                            h="18px"
+                            p="0"
+                            borderRadius="xs"
+                            bg={item.done ? 'accent.solid' : 'transparent'}
+                            borderColor={item.done ? 'accent.solid' : 'border.default'}
+                            color="#FFFFFF"
+                            disabled={checklistBusy}
+                            onClick={() => {
+                              const next = checklistItems.map((c) =>
+                                c.id === item.id ? { ...c, done: !c.done } : c,
+                              );
+                              void saveChecklist(next);
+                            }}
+                          >
+                            {item.done ? <Check size={11} weight="bold" /> : null}
+                          </Button>
+                          <Text
+                            fontSize="12.5px"
+                            color={item.done ? 'fg.muted' : 'fg.default'}
+                            textDecoration={item.done ? 'line-through' : 'none'}
+                            flex="1"
+                          >
+                            {item.text}
+                          </Text>
+                        </HStack>
+                        <HStack gap="6px" flexShrink={0}>
+                          {item.kind === 'security' ? (
+                            <Text
+                              fontFamily="mono"
+                              fontSize="9.5px"
+                              fontWeight="600"
+                              px="5px"
+                              py="1px"
+                              borderRadius="xs"
+                              bg="warning.bg"
+                              color="warning.fg"
+                              border="1px solid"
+                              borderColor="warning.border"
+                            >
+                              SEC
+                            </Text>
+                          ) : null}
+                          <Button
+                            size="xs"
+                            variant="ghost"
+                            h="20px"
+                            px="4px"
+                            color="fg.muted"
+                            _hover={{ color: 'danger.fg', bg: 'danger.bg' }}
+                            disabled={checklistBusy}
+                            onClick={() => {
+                              const next = checklistItems.filter((c) => c.id !== item.id);
+                              void saveChecklist(next);
+                            }}
+                            title="Remove check"
+                          >
+                            <Trash size={11} />
+                          </Button>
+                        </HStack>
+                      </Flex>
+                    ))}
+                  </VStack>
+                ) : null}
+
+                <form onSubmit={(e) => void handleAddCheckItem(e)}>
+                  <HStack gap="6px">
+                    <Input
+                      h="28px"
+                      fontSize="12.5px"
+                      placeholder="Add acceptance or security check…"
+                      value={newCheckText}
+                      onChange={(e) => setNewCheckText(e.target.value)}
+                      disabled={checklistBusy || checklistItems.length >= 20}
+                    />
+                    <select
+                      aria-label="Checklist item kind"
+                      value={newCheckKind}
+                      onChange={(e) => setNewCheckKind(e.target.value as TaskChecklistKind)}
+                      style={{ ...nativeSelectStyle, width: '112px', height: '28px', fontSize: '11.5px' }}
+                    >
+                      <option value="acceptance">Acceptance</option>
+                      <option value="security">Security</option>
+                    </select>
+                    <Button
+                      type="submit"
+                      size="xs"
+                      h="28px"
+                      variant="outline"
+                      disabled={checklistBusy || !newCheckText.trim() || checklistItems.length >= 20}
+                    >
+                      <Plus size={12} />
+                      Add
+                    </Button>
+                  </HStack>
+                </form>
               </Box>
 
               {/* Inline Subtasks */}
@@ -1062,6 +1315,28 @@ export function TaskDetailDrawer({
                     <option value="urgent">Urgent</option>
                   </select>
                 </HStack>
+              </Box>
+
+              <Box>
+                <Text fontSize="11px" fontWeight="500" color="fg.muted" mb="5px">
+                  TYPE
+                </Text>
+                <select
+                  value={detail.task.taskType ?? 'feature'}
+                  onChange={(e) =>
+                    updateTask({
+                      organizationId,
+                      taskRef: detail.task.key,
+                      taskType: e.target.value as TaskType,
+                    })
+                  }
+                  style={{ ...nativeSelectStyle, height: '28px', fontSize: '12px' }}
+                >
+                  <option value="feature">Feature</option>
+                  <option value="bug">Bug</option>
+                  <option value="chore">Chore</option>
+                  <option value="security">Security</option>
+                </select>
               </Box>
 
               <Box>

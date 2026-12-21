@@ -42,6 +42,12 @@ export type CycleStatus = (typeof CYCLE_STATUSES)[number];
 export const TASK_PRIORITIES = ['low', 'medium', 'high', 'urgent'] as const;
 export type TaskPriority = (typeof TASK_PRIORITIES)[number];
 
+export const TASK_TYPES = ['feature', 'bug', 'chore', 'security'] as const;
+export type TaskType = (typeof TASK_TYPES)[number];
+
+export const TASK_CHECKLIST_KINDS = ['acceptance', 'security'] as const;
+export type TaskChecklistKind = (typeof TASK_CHECKLIST_KINDS)[number];
+
 export const DOCUMENT_TYPES = [
   'requirement',
   'technical_spec',
@@ -50,6 +56,9 @@ export const DOCUMENT_TYPES = [
   'general',
 ] as const;
 export type DocumentType = (typeof DOCUMENT_TYPES)[number];
+
+export const DOCUMENT_APPROVAL_STATUSES = ['draft', 'in_review', 'approved'] as const;
+export type DocumentApprovalStatus = (typeof DOCUMENT_APPROVAL_STATUSES)[number];
 
 export const ACTOR_TYPES = ['user', 'agent', 'system'] as const;
 export type ActorType = (typeof ACTOR_TYPES)[number];
@@ -103,6 +112,8 @@ export const SECURITY_LIMITS = {
   MAX_PROJECT_DESCRIPTION_LENGTH: 10_000,
   MAX_PROJECT_GOALS: 15,
   MAX_GOAL_TITLE_LENGTH: 160,
+  MAX_TASK_CHECKLIST_ITEMS: 20,
+  MAX_CHECKLIST_ITEM_LENGTH: 200,
   MAX_STATUS_UPDATE_SUMMARY_LENGTH: 2_000,
   MAX_STATUS_UPDATE_RISK_LENGTH: 1_000,
   MAX_PAGE_LIMIT: 100,

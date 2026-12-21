@@ -8,10 +8,11 @@ import {
   listDocumentVersionsDomain,
   restoreDocumentVersionDomain,
   searchDocumentsDomain,
+  setDocumentApprovalDomain,
   upsertDocumentDomain,
 } from '../domain/documents';
 import { requireUserContext } from '../lib/context';
-import { documentTypeValidator } from '../lib/validators';
+import { documentApprovalStatusValidator, documentTypeValidator } from '../lib/validators';
 
 export const list = query({
   args: {
@@ -124,6 +125,21 @@ export const linkTask = mutation({
       action: args.action,
       taskRef: args.taskRef,
       documentId: args.documentId,
+    });
+  },
+});
+
+export const setApproval = mutation({
+  args: {
+    organizationId: v.optional(v.id('organizations')),
+    documentId: v.id('documents'),
+    approvalStatus: documentApprovalStatusValidator,
+  },
+  handler: async (ctx, args) => {
+    const serviceCtx = await requireUserContext(ctx, args.organizationId);
+    return await setDocumentApprovalDomain(ctx, serviceCtx, {
+      documentId: args.documentId,
+      approvalStatus: args.approvalStatus,
     });
   },
 });

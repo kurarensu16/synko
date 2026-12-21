@@ -1,14 +1,17 @@
 import { z } from 'zod';
 import {
   CYCLE_STATUSES,
+  DOCUMENT_APPROVAL_STATUSES,
   DOCUMENT_TYPES,
   MCP_TOKEN_SCOPES,
   MILESTONE_STATUSES,
   ORG_ROLES,
   PROJECT_STATUSES,
   SECURITY_LIMITS,
+  TASK_CHECKLIST_KINDS,
   TASK_PRIORITIES,
   TASK_STATUSES,
+  TASK_TYPES,
 } from './constants.js';
 
 export const entityIdSchema = z.string().min(1).max(64);
@@ -18,9 +21,18 @@ export const orgRoleSchema = z.enum(ORG_ROLES);
 export const projectStatusSchema = z.enum(PROJECT_STATUSES);
 export const taskStatusSchema = z.enum(TASK_STATUSES);
 export const taskPrioritySchema = z.enum(TASK_PRIORITIES);
+export const taskTypeSchema = z.enum(TASK_TYPES);
+export const taskChecklistKindSchema = z.enum(TASK_CHECKLIST_KINDS);
+export const taskChecklistItemSchema = z.object({
+  id: z.string().trim().min(1).max(64),
+  text: z.string().trim().min(1).max(SECURITY_LIMITS.MAX_CHECKLIST_ITEM_LENGTH),
+  done: z.boolean(),
+  kind: taskChecklistKindSchema.optional(),
+});
 export const milestoneStatusSchema = z.enum(MILESTONE_STATUSES);
 export const cycleStatusSchema = z.enum(CYCLE_STATUSES);
 export const documentTypeSchema = z.enum(DOCUMENT_TYPES);
+export const documentApprovalStatusSchema = z.enum(DOCUMENT_APPROVAL_STATUSES);
 export const mcpTokenScopeSchema = z.enum(MCP_TOKEN_SCOPES);
 
 export const projectKeySchema = z
@@ -48,6 +60,8 @@ export const createTaskInputSchema = z.object({
   description: z.string().max(SECURITY_LIMITS.MAX_TASK_DESCRIPTION_LENGTH).default(''),
   status: z.enum(['draft', 'backlog', 'todo', 'in_progress', 'in_review']).default('todo'),
   priority: taskPrioritySchema.default('medium'),
+  task_type: taskTypeSchema.optional(),
+  checklist: z.array(taskChecklistItemSchema).max(SECURITY_LIMITS.MAX_TASK_CHECKLIST_ITEMS).optional(),
   assignee_id: entityIdSchema.optional(),
   parent_task_id: entityIdSchema.optional(),
   milestone_id: entityIdSchema.optional(),
@@ -65,6 +79,8 @@ export const updateTaskInputSchema = z.object({
   description: z.string().max(SECURITY_LIMITS.MAX_TASK_DESCRIPTION_LENGTH).optional(),
   status: taskStatusSchema.optional(),
   priority: taskPrioritySchema.optional(),
+  task_type: taskTypeSchema.optional(),
+  checklist: z.array(taskChecklistItemSchema).max(SECURITY_LIMITS.MAX_TASK_CHECKLIST_ITEMS).optional(),
   assignee_id: entityIdSchema.nullable().optional(),
   milestone_id: entityIdSchema.nullable().optional(),
   cycle_id: entityIdSchema.nullable().optional(),
@@ -77,6 +93,7 @@ export const listTasksInputSchema = z.object({
   project_id: entityIdSchema,
   status: z.array(taskStatusSchema).optional(),
   priority: z.array(taskPrioritySchema).optional(),
+  task_type: z.array(taskTypeSchema).optional(),
   assignee_id: entityIdSchema.optional(),
   milestone_id: entityIdSchema.optional(),
   cycle_id: entityIdSchema.optional(),

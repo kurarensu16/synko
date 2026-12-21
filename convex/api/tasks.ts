@@ -18,10 +18,16 @@ import {
   listMyTasksDomain,
   listTasksDomain,
   reviewDraftTaskDomain,
+  updateTaskChecklistDomain,
   updateTaskDomain,
 } from '../domain/tasks';
 import { requireUserContext } from '../lib/context';
-import { taskPriorityValidator, taskStatusValidator } from '../lib/validators';
+import {
+  taskChecklistItemValidator,
+  taskPriorityValidator,
+  taskStatusValidator,
+  taskTypeValidator,
+} from '../lib/validators';
 
 export const listMine = query({
   args: {
@@ -42,6 +48,7 @@ export const listByProject = query({
     projectId: v.id('projects'),
     status: v.optional(v.array(taskStatusValidator)),
     priority: v.optional(v.array(taskPriorityValidator)),
+    taskType: v.optional(v.array(taskTypeValidator)),
     assigneeId: v.optional(v.id('profiles')),
     milestoneId: v.optional(v.id('milestones')),
     cycleId: v.optional(v.id('cycles')),
@@ -87,6 +94,8 @@ export const create = mutation({
       ),
     ),
     priority: v.optional(taskPriorityValidator),
+    taskType: v.optional(taskTypeValidator),
+    checklist: v.optional(v.array(taskChecklistItemValidator)),
     assigneeId: v.optional(v.id('profiles')),
     parentTaskId: v.optional(v.id('tasks')),
     milestoneId: v.optional(v.id('milestones')),
@@ -112,6 +121,8 @@ export const update = mutation({
     description: v.optional(v.string()),
     status: v.optional(taskStatusValidator),
     priority: v.optional(taskPriorityValidator),
+    taskType: v.optional(taskTypeValidator),
+    checklist: v.optional(v.array(taskChecklistItemValidator)),
     assigneeId: v.optional(v.union(v.id('profiles'), v.null())),
     milestoneId: v.optional(v.union(v.id('milestones'), v.null())),
     cycleId: v.optional(v.union(v.id('cycles'), v.null())),
@@ -140,6 +151,21 @@ export const moveCard = mutation({
       taskRef: args.taskId,
       status: args.status,
       position: args.position,
+    });
+  },
+});
+
+export const updateChecklist = mutation({
+  args: {
+    organizationId: v.optional(v.id('organizations')),
+    taskRef: v.string(),
+    checklist: v.array(taskChecklistItemValidator),
+  },
+  handler: async (ctx, args) => {
+    const serviceCtx = await requireUserContext(ctx, args.organizationId);
+    return await updateTaskChecklistDomain(ctx, serviceCtx, {
+      taskRef: args.taskRef,
+      checklist: args.checklist,
     });
   },
 });

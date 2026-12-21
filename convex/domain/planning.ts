@@ -2,12 +2,14 @@ import {
   SECURITY_LIMITS,
   type CycleStatus,
   type MilestoneStatus,
+  type TaskType,
 } from '@synko/shared';
 import type { Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { recordActivity } from '../lib/activity';
 import { appError } from '../lib/errors';
 import { assertOrgOwnership, assertPermission, type ServiceContext } from '../lib/permissions';
+import { upsertDocumentDomain } from './documents';
 
 export async function listMilestonesDomain(
   ctx: QueryCtx,
@@ -556,4 +558,235 @@ export async function deleteCycleDomain(
   });
 
   return { deleted: true, id: cycle._id };
+}
+
+export async function getMilestoneReleaseReadinessDomain(
+  ctx: QueryCtx | MutationCtx,
+  serviceCtx: ServiceContext,
+  input: { milestoneId: Id<'milestones'> },
+) {
+  assertPermission(serviceCtx, { minRole: 'viewer', scope: 'projects:read' });
+  const milestone = assertOrgOwnership(
+    await ctx.db.get(input.milestoneId),
+    serviceCtx,
+    'Milestone',
+  );
+  assertPermission(serviceCtx, {
+    minRole: 'viewer',
+    scope: 'projects:read',
+    projectId: milestone.projectId,
+  });
+
+  const project = assertOrgOwnership(await ctx.db.get(milestone.projectId), serviceCtx, 'Project');
+  const allTasks = await ctx.db
+    .query('tasks')
+    .withIndex('by_milestone', (q) => q.eq('milestoneId', milestone._id))
+    .collect();
+
+  const activeTasks = allTasks.filter((t) => t.status !== 'draft' && t.status !== 'cancelled');
+  const doneTasks = activeTasks.filter((t) => t.status === 'done');
+  const openTasks = activeTasks.filter((t) => t.status !== 'done');
+
+  const openSecurityTasks = openTasks
+    .filter((t) => t.taskType === 'security')
+    .map((t) => ({ id: t._id, key: t.key, title: t.title, status: t.status, priority: t.priority }));
+
+  const openBugTasks = openTasks
+    .filter((t) => t.taskType === 'bug')
+    .map((t) => ({ id: t._id, key: t.key, title: t.title, status: t.status, priority: t.priority }));
+
+  const incompleteSecurityChecks: Array<{
+    taskId: Id<'tasks'>;
+    key: string;
+    title: string;
+    remainingCount: number;
+    totalCount: number;
+  }> = [];
+
+  for (const t of activeTasks) {
+    const secItems = (t.checklist ?? []).filter((item) => item.kind === 'security');
+    if (secItems.length > 0) {
+      const remaining = secItems.filter((item) => !item.done).length;
+      if (remaining > 0) {
+        incompleteSecurityChecks.push({
+          taskId: t._id,
+          key: t.key,
+          title: t.title,
+          remainingCount: remaining,
+          totalCount: secItems.length,
+        });
+      }
+    }
+  }
+
+  // Collect linked docs and linked merged PRs across milestone tasks
+  const seenDocIds = new Set<string>();
+  const unapprovedLinkedDocs: Array<{
+    id: Id<'documents'>;
+    title: string;
+    documentType: string;
+    approvalStatus: string;
+  }> = [];
+
+  const mergedPrsByTask = new Map<string, Array<{ number: number; title: string; htmlUrl: string }>>();
+
+  for (const t of activeTasks) {
+    const [docLinks, ghLinks] = await Promise.all([
+      ctx.db.query('taskDocumentLinks').withIndex('by_task', (q) => q.eq('taskId', t._id)).collect(),
+      ctx.db.query('taskGithubLinks').withIndex('by_task', (q) => q.eq('taskId', t._id)).collect(),
+    ]);
+
+    for (const dl of docLinks) {
+      if (seenDocIds.has(dl.documentId)) continue;
+      seenDocIds.add(dl.documentId);
+      const doc = await ctx.db.get(dl.documentId);
+      if (!doc) continue;
+      const approvalStatus = doc.approvalStatus ?? 'draft';
+      if (
+        (doc.documentType === 'requirement' ||
+          doc.documentType === 'technical_spec' ||
+          doc.documentType === 'architecture') &&
+        approvalStatus !== 'approved'
+      ) {
+        unapprovedLinkedDocs.push({
+          id: doc._id,
+          title: doc.title,
+          documentType: doc.documentType,
+          approvalStatus,
+        });
+      }
+    }
+
+    const taskPrs: Array<{ number: number; title: string; htmlUrl: string }> = [];
+    for (const gl of ghLinks) {
+      if (!gl.pullRequestId) continue;
+      const pr = await ctx.db.get(gl.pullRequestId);
+      if (pr && pr.state === 'merged') {
+        taskPrs.push({ number: pr.number, title: pr.title, htmlUrl: pr.htmlUrl });
+      }
+    }
+    if (taskPrs.length > 0) {
+      mergedPrsByTask.set(t._id, taskPrs);
+    }
+  }
+
+  const readinessStatus: 'ready' | 'warnings' | 'blocked' =
+    openSecurityTasks.length > 0 || incompleteSecurityChecks.length > 0
+      ? 'blocked'
+      : openTasks.length > 0 || openBugTasks.length > 0 || unapprovedLinkedDocs.length > 0
+        ? 'warnings'
+        : 'ready';
+
+  const completionPct =
+    activeTasks.length > 0 ? Math.round((doneTasks.length / activeTasks.length) * 100) : 0;
+
+  // Build deterministic grouped Release Notes Markdown
+  const buckets: Record<TaskType, typeof doneTasks> = {
+    feature: [],
+    security: [],
+    bug: [],
+    chore: [],
+  };
+  for (const t of doneTasks) {
+    const kind: TaskType = t.taskType ?? 'feature';
+    buckets[kind].push(t);
+  }
+
+  const formatBucket = (heading: string, list: typeof doneTasks): string => {
+    if (list.length === 0) return '';
+    const lines = list.map((t) => {
+      const prs = mergedPrsByTask.get(t._id) ?? [];
+      const prSuffix =
+        prs.length > 0 ? ` (${prs.map((p) => `[#${p.number}](${p.htmlUrl})`).join(', ')})` : '';
+      return `- **${t.key}** ${t.title}${prSuffix}`;
+    });
+    return `## ${heading}\n${lines.join('\n')}\n`;
+  };
+
+  const today = new Date().toISOString().slice(0, 10);
+  const sections = [
+    formatBucket('Features', buckets.feature),
+    formatBucket('Security', buckets.security),
+    formatBucket('Bug Fixes', buckets.bug),
+    formatBucket('Maintenance & Chores', buckets.chore),
+  ].filter(Boolean);
+
+  const changelogMarkdown = [
+    `# Release Notes — ${milestone.name}`,
+    '',
+    `> **Project:** ${project.name} (\`${project.key}\`) · **Date:** ${today}${milestone.targetDate ? ` · **Target:** ${milestone.targetDate}` : ''} · **Shipped:** ${doneTasks.length}/${activeTasks.length} tasks (${completionPct}%)`,
+    '',
+    ...(sections.length > 0
+      ? sections
+      : ['_No completed tasks in this milestone yet._', '']),
+  ].join('\n');
+
+  return {
+    milestone: {
+      id: milestone._id,
+      name: milestone.name,
+      status: milestone.status,
+      targetDate: milestone.targetDate ?? null,
+    },
+    readinessStatus,
+    summary: {
+      totalTasks: activeTasks.length,
+      doneTasks: doneTasks.length,
+      openTasks: openTasks.length,
+      completionPct,
+    },
+    checks: {
+      openSecurityTasks,
+      openBugTasks,
+      incompleteSecurityChecks,
+      unapprovedLinkedDocs,
+    },
+    changelogMarkdown,
+  };
+}
+
+export async function publishMilestoneChangelogDomain(
+  ctx: MutationCtx,
+  serviceCtx: ServiceContext,
+  input: { milestoneId: Id<'milestones'>; title?: string },
+) {
+  if (serviceCtx.actorType === 'agent') {
+    throw appError('FORBIDDEN', 'Only human members can publish a milestone release changelog doc.');
+  }
+  const milestone = assertOrgOwnership(
+    await ctx.db.get(input.milestoneId),
+    serviceCtx,
+    'Milestone',
+  );
+  assertPermission(serviceCtx, {
+    minRole: 'member',
+    scope: 'projects:write',
+    projectId: milestone.projectId,
+  });
+  assertPermission(serviceCtx, {
+    minRole: 'member',
+    scope: 'documents:write',
+    projectId: milestone.projectId,
+  });
+
+  const readiness = await getMilestoneReleaseReadinessDomain(ctx, serviceCtx, {
+    milestoneId: milestone._id,
+  });
+
+  const docTitle =
+    input.title?.trim() || `Release Notes — ${milestone.name}`;
+
+  const docResult = await upsertDocumentDomain(ctx, serviceCtx, {
+    projectId: milestone.projectId,
+    title: docTitle,
+    content: readiness.changelogMarkdown,
+    documentType: 'general',
+    changeSummary: `Published release changelog for milestone ${milestone.name}`,
+  });
+
+  return {
+    documentId: docResult.document.id,
+    title: docResult.document.title,
+    readinessStatus: readiness.readinessStatus,
+  };
 }

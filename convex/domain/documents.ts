@@ -1,6 +1,7 @@
 import {
   SECURITY_LIMITS,
   slugify,
+  type DocumentApprovalStatus,
   type DocumentType,
 } from '@synko/shared';
 import { v } from 'convex/values';
@@ -94,6 +95,7 @@ export async function searchDocumentsDomain(
     title: d.title,
     slug: d.slug,
     documentType: d.documentType,
+    approvalStatus: (d.approvalStatus ?? 'draft') as DocumentApprovalStatus,
     currentVersion: d.currentVersion,
     excerpt: buildExcerpt(d.content, input.query),
     updatedAt: d.updatedAt,
@@ -134,9 +136,10 @@ export async function getDocumentDomain(
   const owned = assertOrgOwnership(doc, serviceCtx, 'Document');
   assertProjectAccess(serviceCtx, owned.projectId);
 
-  const [createdBy, updatedBy, latestVersion, docLinks] = await Promise.all([
+  const [createdBy, updatedBy, approvedByProfile, latestVersion, docLinks] = await Promise.all([
     ctx.db.get(owned.createdBy),
     ctx.db.get(owned.updatedBy),
+    owned.approvedBy ? ctx.db.get(owned.approvedBy) : Promise.resolve(null),
     ctx.db
       .query('documentVersions')
       .withIndex('by_document_version', (q) =>
@@ -172,6 +175,11 @@ export async function getDocumentDomain(
     title: owned.title,
     slug: owned.slug,
     documentType: owned.documentType,
+    approvalStatus: (owned.approvalStatus ?? 'draft') as DocumentApprovalStatus,
+    approvedBy: approvedByProfile
+      ? { id: approvedByProfile._id, displayName: approvedByProfile.displayName }
+      : null,
+    approvedAt: owned.approvedAt ?? null,
     currentVersion: owned.currentVersion,
     content: owned.content,
     lastActorType: latestVersion?.actorType ?? 'user',
@@ -241,6 +249,7 @@ export async function upsertDocumentDomain(
       content: input.content,
       searchText: buildDocumentSearchText(title, input.content),
       documentType,
+      approvalStatus: 'draft',
       currentVersion: 1,
       createdBy: serviceCtx.profileId,
       updatedBy: serviceCtx.profileId,
@@ -274,6 +283,7 @@ export async function upsertDocumentDomain(
         title,
         slug,
         documentType,
+        approvalStatus: 'draft' as DocumentApprovalStatus,
         currentVersion: 1,
         updatedAt: now,
       },
@@ -288,12 +298,25 @@ export async function upsertDocumentDomain(
 
   const nextVersion = existing.currentVersion + 1;
   const documentType = input.documentType ?? existing.documentType;
+  const contentOrTitleChanged = title !== existing.title || input.content !== existing.content;
+  const wasApproved = (existing.approvalStatus ?? 'draft') === 'approved';
+  const approvalReset = wasApproved && contentOrTitleChanged;
+  const nextApprovalStatus: DocumentApprovalStatus = approvalReset
+    ? 'in_review'
+    : (existing.approvalStatus ?? 'draft');
 
   await ctx.db.patch(existing._id, {
     title,
     content: input.content,
     searchText: buildDocumentSearchText(title, input.content),
     documentType,
+    ...(approvalReset
+      ? {
+          approvalStatus: 'in_review',
+          approvedBy: undefined,
+          approvedAt: undefined,
+        }
+      : {}),
     currentVersion: nextVersion,
     updatedBy: serviceCtx.profileId,
     updatedAt: now,
@@ -321,6 +344,7 @@ export async function upsertDocumentDomain(
       fromVersion: existing.currentVersion,
       toVersion: nextVersion,
       changeSummary,
+      ...(approvalReset ? { approvalReset: true } : {}),
     },
   });
 
@@ -332,9 +356,72 @@ export async function upsertDocumentDomain(
       title,
       slug: existing.slug,
       documentType,
+      approvalStatus: nextApprovalStatus,
+      approvalReset,
       currentVersion: nextVersion,
       updatedAt: now,
     },
+  };
+}
+
+export async function setDocumentApprovalDomain(
+  ctx: MutationCtx,
+  serviceCtx: ServiceContext,
+  input: {
+    documentId: Id<'documents'>;
+    approvalStatus: DocumentApprovalStatus;
+  },
+) {
+  const doc = assertOrgOwnership(await ctx.db.get(input.documentId), serviceCtx, 'Document');
+  assertProjectAccess(serviceCtx, doc.projectId);
+
+  if (input.approvalStatus === 'approved') {
+    if (serviceCtx.actorType === 'agent') {
+      throw appError(
+        'FORBIDDEN',
+        'Only human project admins or workspace owners can approve documents.',
+      );
+    }
+    assertPermission(serviceCtx, {
+      minRole: 'admin',
+      scope: 'documents:write',
+      projectId: doc.projectId,
+    });
+  } else {
+    assertPermission(serviceCtx, {
+      minRole: 'member',
+      scope: 'documents:write',
+      projectId: doc.projectId,
+    });
+  }
+
+  const fromStatus: DocumentApprovalStatus = doc.approvalStatus ?? 'draft';
+  const now = Date.now();
+  await ctx.db.patch(doc._id, {
+    approvalStatus: input.approvalStatus,
+    approvedBy: input.approvalStatus === 'approved' ? serviceCtx.profileId : undefined,
+    approvedAt: input.approvalStatus === 'approved' ? now : undefined,
+    updatedAt: now,
+  });
+
+  await recordActivity(ctx, serviceCtx, {
+    projectId: doc.projectId,
+    action: 'document.approval_updated',
+    entityType: 'document',
+    entityId: doc._id,
+    metadata: {
+      title: doc.title,
+      slug: doc.slug,
+      fromStatus,
+      toStatus: input.approvalStatus,
+    },
+  });
+
+  return {
+    documentId: doc._id,
+    approvalStatus: input.approvalStatus,
+    approvedBy: input.approvalStatus === 'approved' ? serviceCtx.profileId : null,
+    approvedAt: input.approvalStatus === 'approved' ? now : null,
   };
 }
 

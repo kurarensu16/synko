@@ -9,11 +9,12 @@ import {
   PencilSimple,
   Plus,
   Repeat,
+  ShieldCheck,
   Tag,
   UserCircle,
   X,
 } from '@phosphor-icons/react';
-import type { TaskPriority } from '@synko/shared';
+import type { TaskPriority, TaskType } from '@synko/shared';
 import { useMutation, useQuery } from 'convex/react';
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { MarkdownRenderer } from '../../components/MarkdownRenderer';
@@ -83,6 +84,7 @@ export function CreateTaskModal({
   const [descMode, setDescMode] = useState<'write' | 'preview'>('write');
   const [status, setStatus] = useState<CreatableStatus>(defaultStatus);
   const [priority, setPriority] = useState<TaskPriority>('medium');
+  const [taskType, setTaskType] = useState<TaskType>('feature');
   const [assigneeId, setAssigneeId] = useState<string>('');
   const [cycleId, setCycleId] = useState<string>(defaultCycleId ?? '');
   const [milestoneId, setMilestoneId] = useState<string>(defaultMilestoneId ?? '');
@@ -101,6 +103,7 @@ export function CreateTaskModal({
   useEffect(() => {
     if (open) {
       setStatus(defaultStatus);
+      setTaskType('feature');
       setCycleId(defaultCycleId ?? '');
       setMilestoneId(defaultMilestoneId ?? '');
       setDescMode('write');
@@ -160,6 +163,7 @@ export function CreateTaskModal({
         description,
         status,
         priority,
+        taskType,
         ...(assigneeId ? { assigneeId: assigneeId as Id<'profiles'> } : {}),
         ...(cycleId ? { cycleId: cycleId as Id<'cycles'> } : {}),
         ...(milestoneId ? { milestoneId: milestoneId as Id<'milestones'> } : {}),
@@ -431,6 +435,22 @@ export function CreateTaskModal({
                   <option value="medium">Medium</option>
                   <option value="high">High</option>
                   <option value="urgent">Urgent</option>
+                </select>
+              </PropertyPill>
+
+              {/* Task Type (SDLC / SSDLC) */}
+              <PropertyPill>
+                <ShieldCheck size={13} />
+                <select
+                  aria-label="Type"
+                  value={taskType}
+                  onChange={(e) => setTaskType(e.target.value as TaskType)}
+                  style={pillSelectStyle}
+                >
+                  <option value="feature">Feature</option>
+                  <option value="bug">Bug</option>
+                  <option value="chore">Chore</option>
+                  <option value="security">Security</option>
                 </select>
               </PropertyPill>
 

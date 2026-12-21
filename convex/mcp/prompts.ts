@@ -35,6 +35,14 @@ export const MCP_PROMPTS = [
       { name: 'task_ref', description: 'Task ID or key (e.g. PO-42)', required: true },
     ],
   },
+  {
+    name: 'security_review_context',
+    description:
+      'Run an SSDLC security review on a task using its spec/threat-model docs, security checklist, and linked PRs.',
+    arguments: [
+      { name: 'task_ref', description: 'Task ID or key (e.g. PO-42)', required: true },
+    ],
+  },
 ];
 
 export function getMcpPrompt(name: string, args: Record<string, string>) {
@@ -121,7 +129,24 @@ export function getMcpPrompt(name: string, args: Record<string, string>) {
             role: 'user',
             content: {
               type: 'text',
-              text: `Call get_task_context(task_ref="${taskRef}"), then search_documents and read_document for relevant architecture/requirement specs in that project. Summarize acceptance criteria, subtasks, blocking dependencies, and linked GitHub PRs/commits into a concise code review checklist. Remember: merging a PR does not automatically mark a task done.`,
+              text: `Call get_task_context(task_ref="${taskRef}"), then search_documents and read_document for relevant architecture/requirement specs in that project. Summarize acceptance criteria, checklist items, subtasks, blocking dependencies, and linked GitHub PRs/commits into a concise code review checklist. Remember: merging a PR does not automatically mark a task done.`,
+            },
+          },
+        ],
+      };
+    }
+
+    case 'security_review_context': {
+      const taskRef = args.task_ref;
+      if (!taskRef) throw appError('VALIDATION_ERROR', 'task_ref is required.');
+      return {
+        description: 'Perform a structured SSDLC security review for a task and linked PRs/specs.',
+        messages: [
+          {
+            role: 'user',
+            content: {
+              type: 'text',
+              text: `Perform an SSDLC security review for task "${taskRef}".\n1. Call get_task_context(task_ref="${taskRef}") to inspect taskType, checklist (acceptance & security items), linkedDocuments (including approvalStatus), and linkedPullRequests.\n2. Search and read any relevant architecture/STRIDE threat model docs in the project using search_documents and read_document.\n3. Audit against core SSDLC controls:\n   - Authorization & tenant/project isolation (no IDOR, server-side permission checks)\n   - Input validation & boundary limits (no injection, size caps enforced)\n   - Secret & PII hygiene (never logged or returned in plaintext)\n   - Negative-path automated test coverage (unauthorized/cross-tenant cases tested)\n4. Flag missing security checks or unapproved linked specs. You may propose unchecked security checklist items, but humans must sign off security checklist items, approve spec docs, and mark tasks done.`,
             },
           },
         ],

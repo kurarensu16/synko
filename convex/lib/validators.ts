@@ -72,12 +72,37 @@ export const taskPriorityValidator = v.union(
   v.literal('urgent'),
 );
 
+export const taskTypeValidator = v.union(
+  v.literal('feature'),
+  v.literal('bug'),
+  v.literal('chore'),
+  v.literal('security'),
+);
+
+export const taskChecklistKindValidator = v.union(
+  v.literal('acceptance'),
+  v.literal('security'),
+);
+
+export const taskChecklistItemValidator = v.object({
+  id: v.string(),
+  text: v.string(),
+  done: v.boolean(),
+  kind: v.optional(taskChecklistKindValidator),
+});
+
 export const documentTypeValidator = v.union(
   v.literal('requirement'),
   v.literal('technical_spec'),
   v.literal('architecture'),
   v.literal('meeting_notes'),
   v.literal('general'),
+);
+
+export const documentApprovalStatusValidator = v.union(
+  v.literal('draft'),
+  v.literal('in_review'),
+  v.literal('approved'),
 );
 
 export const actorTypeValidator = v.union(

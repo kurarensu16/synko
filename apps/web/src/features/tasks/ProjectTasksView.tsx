@@ -4,6 +4,7 @@ import type { Id } from '@convex/_generated/dataModel';
 import {
   CalendarBlank,
   ChatCircle,
+  CheckSquare,
   Eye,
   FileText,
   Funnel,
@@ -12,12 +13,13 @@ import {
   ListBullets,
   MagnifyingGlass,
   Plus,
+  ShieldCheck,
   SlidersHorizontal,
   UploadSimple,
   User,
   X,
 } from '@phosphor-icons/react';
-import type { TaskStatus } from '@synko/shared';
+import type { TaskStatus, TaskType } from '@synko/shared';
 import { useMutation, useQuery } from 'convex/react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { CompactAvatar, MemberPresenceStrip } from '../../components/MemberPresenceStrip';
@@ -29,6 +31,40 @@ import { CreateTaskModal } from './CreateTaskModal';
 import { ImportTasksModal } from './ImportTasksModal';
 
 type CreatableStatus = 'backlog' | 'todo' | 'in_progress' | 'in_review';
+
+const TASK_TYPE_META: Record<
+  TaskType,
+  { label: string; short: string; bg: string; border: string; fg: string }
+> = {
+  feature: {
+    label: 'Feature',
+    short: 'FEAT',
+    bg: 'accent.subtle',
+    border: 'accent.border',
+    fg: 'accent.solid',
+  },
+  bug: {
+    label: 'Bug',
+    short: 'BUG',
+    bg: 'danger.bg',
+    border: 'danger.border',
+    fg: 'danger.fg',
+  },
+  chore: {
+    label: 'Chore',
+    short: 'CHORE',
+    bg: 'bg.surface.active',
+    border: 'border.default',
+    fg: 'fg.secondary',
+  },
+  security: {
+    label: 'Security',
+    short: 'SEC',
+    bg: 'warning.bg',
+    border: 'warning.border',
+    fg: 'warning.fg',
+  },
+};
 
 const BOARD_COLUMNS: Array<{
   status: TaskStatus;
@@ -145,6 +181,7 @@ export function ProjectTasksView({
   const [viewMode, setViewMode] = useState<'board' | 'list'>('board');
   const [search, setSearch] = useState('');
   const [selectedStatuses, setSelectedStatuses] = useState<TaskStatus[]>([]);
+  const [selectedTypes, setSelectedTypes] = useState<TaskType[]>([]);
   const [mineOnly, setMineOnly] = useState(false);
   const [overdueOnly, setOverdueOnly] = useState(false);
   const [unassignedOnly, setUnassignedOnly] = useState(false);
@@ -199,6 +236,7 @@ export function ProjectTasksView({
     organizationId,
     projectId,
     ...(selectedStatuses.length > 0 ? { status: selectedStatuses } : {}),
+    ...(selectedTypes.length > 0 ? { taskType: selectedTypes } : {}),
     ...(mineOnly && currentProfileId ? { assigneeId: currentProfileId } : {}),
     ...(search.trim() ? { search: search.trim() } : {}),
     ...(selectedLabelId ? { labelId: selectedLabelId as Id<'labels'> } : {}),
@@ -218,8 +256,15 @@ export function ProjectTasksView({
     );
   };
 
+  const toggleTypeFilter = (taskType: TaskType) => {
+    setSelectedTypes((cur) =>
+      cur.includes(taskType) ? cur.filter((t) => t !== taskType) : [...cur, taskType],
+    );
+  };
+
   const clearAllFilters = () => {
     setSelectedStatuses([]);
+    setSelectedTypes([]);
     setMineOnly(false);
     setOverdueOnly(false);
     setUnassignedOnly(false);
@@ -230,6 +275,7 @@ export function ProjectTasksView({
 
   const activeFilterCount =
     selectedStatuses.length +
+    selectedTypes.length +
     (mineOnly ? 1 : 0) +
     (overdueOnly ? 1 : 0) +
     (unassignedOnly ? 1 : 0) +
@@ -464,6 +510,34 @@ export function ProjectTasksView({
                           >
                             <StatusIcon status={col.status} size={11} />
                             {col.label}
+                          </Button>
+                        );
+                      })}
+                    </Flex>
+                  </Box>
+
+                  <Box>
+                    <Text fontSize="11px" color="fg.muted" mb="5px">
+                      TYPE
+                    </Text>
+                    <Flex gap="5px" wrap="wrap">
+                      {(['feature', 'bug', 'chore', 'security'] as const).map((t) => {
+                        const active = selectedTypes.includes(t);
+                        const meta = TASK_TYPE_META[t];
+                        return (
+                          <Button
+                            key={t}
+                            size="xs"
+                            h="24px"
+                            px="7px"
+                            fontWeight={active ? '600' : '500'}
+                            bg={active ? meta.bg : 'bg.input'}
+                            color={active ? meta.fg : 'fg.secondary'}
+                            border="1px solid"
+                            borderColor={active ? meta.border : 'border.subtle'}
+                            onClick={() => toggleTypeFilter(t)}
+                          >
+                            {meta.label}
                           </Button>
                         );
                       })}
@@ -918,9 +992,19 @@ export function ProjectTasksView({
                         : 0;
 
                       const linkedDocCount = task.linkedDocCount ?? 0;
+                      const checklist = task.checklistSummary ?? {
+                        total: 0,
+                        done: 0,
+                        securityTotal: 0,
+                        securityDone: 0,
+                      };
+                      const taskType: TaskType = task.taskType ?? 'feature';
+                      const showTypeBadge = taskType !== 'feature';
+                      const typeMeta = TASK_TYPE_META[taskType];
                       const showFooter =
                         Boolean(task.assignee) ||
                         task.commentCount > 0 ||
+                        checklist.total > 0 ||
                         (displayPrefs.showLinkedPrs && task.linkedPrCount > 0) ||
                         linkedDocCount > 0;
 
@@ -945,11 +1029,30 @@ export function ProjectTasksView({
                           _hover={{ borderColor: 'border.default', bg: 'bg.surface.hover' }}
                           onClick={() => onOpenTask(task.key)}
                         >
-                          {/* Row 1: Monospace Key + Priority */}
-                          <Flex justify="space-between" align="center" mb="6px">
-                            <Text fontFamily="mono" fontSize="11.5px" color="fg.muted">
-                              {task.key}
-                            </Text>
+                          {/* Row 1: Monospace Key + Type Badge + Priority */}
+                          <Flex justify="space-between" align="center" mb="6px" gap="6px">
+                            <HStack gap="5px">
+                              <Text fontFamily="mono" fontSize="11.5px" color="fg.muted">
+                                {task.key}
+                              </Text>
+                              {showTypeBadge ? (
+                                <Text
+                                  fontFamily="mono"
+                                  fontSize="9.5px"
+                                  fontWeight="600"
+                                  px="5px"
+                                  py="1px"
+                                  borderRadius="xs"
+                                  bg={typeMeta.bg}
+                                  color={typeMeta.fg}
+                                  border="1px solid"
+                                  borderColor={typeMeta.border}
+                                  lineHeight="1.2"
+                                >
+                                  {typeMeta.short}
+                                </Text>
+                              ) : null}
+                            </HStack>
                             {displayPrefs.showPriority ? (
                               <Box title={`Priority: ${task.priority}`}>
                                 <PriorityIcon priority={task.priority} size={13} />
@@ -1103,6 +1206,33 @@ export function ProjectTasksView({
                                 ) : null}
                               </Box>
                               <HStack gap="9px" fontFamily="mono" fontSize="11px" color="fg.muted">
+                                {checklist.total > 0 ? (
+                                  <HStack
+                                    gap="3px"
+                                    color={
+                                      checklist.securityTotal > 0 &&
+                                      checklist.securityDone < checklist.securityTotal
+                                        ? 'warning.fg'
+                                        : checklist.done === checklist.total
+                                          ? 'success.fg'
+                                          : 'fg.muted'
+                                    }
+                                    title={
+                                      checklist.securityTotal > 0
+                                        ? `${checklist.done}/${checklist.total} checks (${checklist.securityDone}/${checklist.securityTotal} security)`
+                                        : `${checklist.done}/${checklist.total} checklist items`
+                                    }
+                                  >
+                                    {checklist.securityTotal > 0 ? (
+                                      <ShieldCheck size={12} />
+                                    ) : (
+                                      <CheckSquare size={12} />
+                                    )}
+                                    <Text>
+                                      {checklist.done}/{checklist.total}
+                                    </Text>
+                                  </HStack>
+                                ) : null}
                                 {task.commentCount > 0 ? (
                                   <HStack gap="3px" title={`${task.commentCount} comments`}>
                                     <ChatCircle size={12} />

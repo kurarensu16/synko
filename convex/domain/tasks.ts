@@ -1,8 +1,10 @@
 import {
   SECURITY_LIMITS,
   parseTaskKey,
+  type TaskChecklistKind,
   type TaskPriority,
   type TaskStatus,
+  type TaskType,
 } from '@synko/shared';
 import { v } from 'convex/values';
 import type { Doc, Id } from '../_generated/dataModel';
@@ -18,8 +20,10 @@ import {
 } from '../lib/permissions';
 import {
   serviceCtxValidator,
+  taskChecklistItemValidator,
   taskPriorityValidator,
   taskStatusValidator,
+  taskTypeValidator,
 } from '../lib/validators';
 import { addTaskCommentDomain, getCommentsForTask } from './comments';
 import { getLabelsForTask, syncTaskLabelsByName } from './labels';
@@ -67,6 +71,80 @@ function todayIsoDate(): string {
   return new Date().toISOString().slice(0, 10);
 }
 
+export interface TaskChecklistItemInput {
+  id: string;
+  text: string;
+  done: boolean;
+  kind?: TaskChecklistKind;
+}
+
+function summarizeChecklist(
+  items: Array<{ id: string; text: string; done: boolean; kind?: TaskChecklistKind }> | undefined,
+) {
+  const list = items ?? [];
+  let done = 0;
+  let securityTotal = 0;
+  let securityDone = 0;
+  for (const item of list) {
+    if (item.done) done++;
+    if (item.kind === 'security') {
+      securityTotal++;
+      if (item.done) securityDone++;
+    }
+  }
+  return {
+    total: list.length,
+    done,
+    securityTotal,
+    securityDone,
+  };
+}
+
+function normalizeAndValidateChecklist(
+  items: TaskChecklistItemInput[],
+  existingItems: Array<{ id: string; text: string; done: boolean; kind?: TaskChecklistKind }> | undefined,
+  actorType: ServiceContext['actorType'],
+): Array<{ id: string; text: string; done: boolean; kind: TaskChecklistKind }> {
+  if (items.length > SECURITY_LIMITS.MAX_TASK_CHECKLIST_ITEMS) {
+    throw appError(
+      'VALIDATION_ERROR',
+      `A task can have at most ${SECURITY_LIMITS.MAX_TASK_CHECKLIST_ITEMS} checklist items.`,
+    );
+  }
+  const existingMap = new Map((existingItems ?? []).map((item) => [item.id, item]));
+  const normalized: Array<{ id: string; text: string; done: boolean; kind: TaskChecklistKind }> = [];
+
+  for (const item of items) {
+    const id = item.id.trim();
+    const text = item.text.trim();
+    const kind: TaskChecklistKind = item.kind ?? 'acceptance';
+    if (!id || id.length > 64) {
+      throw appError('VALIDATION_ERROR', 'Checklist item id is invalid.');
+    }
+    if (!text || text.length > SECURITY_LIMITS.MAX_CHECKLIST_ITEM_LENGTH) {
+      throw appError(
+        'VALIDATION_ERROR',
+        `Checklist item text must be 1-${SECURITY_LIMITS.MAX_CHECKLIST_ITEM_LENGTH} characters.`,
+      );
+    }
+
+    const prev = existingMap.get(id);
+    if (
+      actorType === 'agent' &&
+      item.done &&
+      (kind === 'security' || prev?.kind === 'security') &&
+      !prev?.done
+    ) {
+      throw appError(
+        'FORBIDDEN',
+        'Only human workspace members can sign off security checklist items.',
+      );
+    }
+    normalized.push({ id, text, done: Boolean(item.done), kind });
+  }
+  return normalized;
+}
+
 export async function listTasksDomain(
   ctx: QueryCtx,
   serviceCtx: ServiceContext,
@@ -74,6 +152,7 @@ export async function listTasksDomain(
     projectId: Id<'projects'>;
     status?: TaskStatus[];
     priority?: TaskPriority[];
+    taskType?: TaskType[];
     assigneeId?: Id<'profiles'>;
     milestoneId?: Id<'milestones'>;
     cycleId?: Id<'cycles'>;
@@ -162,6 +241,10 @@ export async function listTasksDomain(
     if (input.status && input.status.length > 0 && !input.status.includes(t.status)) return false;
     if (input.priority && input.priority.length > 0 && !input.priority.includes(t.priority))
       return false;
+    if (input.taskType && input.taskType.length > 0) {
+      const effectiveType: TaskType = t.taskType ?? 'feature';
+      if (!input.taskType.includes(effectiveType)) return false;
+    }
     if (input.assigneeId && t.assigneeId !== input.assigneeId) return false;
     if (input.unassignedOnly && t.assigneeId !== undefined) return false;
     if (input.overdueOnly) {
@@ -233,6 +316,8 @@ export async function listTasksDomain(
             : task.description,
         status: task.status,
         priority: task.priority,
+        taskType: task.taskType ?? 'feature',
+        checklistSummary: summarizeChecklist(task.checklist),
         position: task.position,
         assignee: assignee
           ? { id: assignee._id, displayName: assignee.displayName, avatarUrl: assignee.avatarUrl ?? null }
@@ -483,6 +568,7 @@ export async function getTaskContextDomain(
           title: doc.title,
           slug: doc.slug,
           documentType: doc.documentType,
+          approvalStatus: doc.approvalStatus ?? 'draft',
           currentVersion: doc.currentVersion,
           excerpt: normalized.length > 220 ? `${normalized.slice(0, 220)}…` : normalized,
         };
@@ -501,6 +587,13 @@ export async function getTaskContextDomain(
       description: task.description,
       status: task.status,
       priority: task.priority,
+      taskType: task.taskType ?? 'feature',
+      checklist: (task.checklist ?? []).map((item) => ({
+        id: item.id,
+        text: item.text,
+        done: item.done,
+        kind: item.kind ?? ('acceptance' as TaskChecklistKind),
+      })),
       position: task.position,
       assignee: assignee
         ? { id: assignee._id, displayName: assignee.displayName, email: assignee.email }
@@ -560,6 +653,8 @@ export async function createTaskDomain(
     description?: string;
     status?: 'draft' | 'backlog' | 'todo' | 'in_progress' | 'in_review';
     priority?: TaskPriority;
+    taskType?: TaskType;
+    checklist?: TaskChecklistItemInput[];
     assigneeId?: Id<'profiles'>;
     parentTaskId?: Id<'tasks'>;
     milestoneId?: Id<'milestones'>;
@@ -667,6 +762,11 @@ export async function createTaskDomain(
   // Draft-only agents are unconditionally staged into Agent Drafts ('draft' status)
   const status: TaskStatus = isDraftOnlyAgent ? 'draft' : (input.status ?? 'todo');
   const priority = input.priority ?? 'medium';
+  const taskType: TaskType = input.taskType ?? 'feature';
+  const normalizedChecklist =
+    input.checklist !== undefined
+      ? normalizeAndValidateChecklist(input.checklist, undefined, serviceCtx.actorType)
+      : undefined;
   const draftNote = input.draftNote?.trim();
   if (draftNote && draftNote.length > SECURITY_LIMITS.MAX_DRAFT_NOTE_LENGTH) {
     throw appError('VALIDATION_ERROR', 'Draft note exceeds maximum allowed length.');
@@ -708,6 +808,10 @@ export async function createTaskDomain(
     searchText: buildTaskSearchText(key, title, description),
     status,
     priority,
+    taskType,
+    ...(normalizedChecklist && normalizedChecklist.length > 0
+      ? { checklist: normalizedChecklist }
+      : {}),
     ...(input.assigneeId ? { assigneeId: input.assigneeId } : {}),
     reporterId: serviceCtx.profileId,
     ...(input.milestoneId ? { milestoneId: input.milestoneId } : {}),
@@ -798,6 +902,7 @@ export async function createTaskDomain(
       title,
       status,
       priority,
+      taskType,
       labels: appliedLabels,
       projectId: project._id,
       createdAt: now,
@@ -814,6 +919,8 @@ export async function updateTaskDomain(
     description?: string;
     status?: TaskStatus;
     priority?: TaskPriority;
+    taskType?: TaskType;
+    checklist?: TaskChecklistItemInput[];
     assigneeId?: Id<'profiles'> | null;
     milestoneId?: Id<'milestones'> | null;
     cycleId?: Id<'cycles'> | null;
@@ -880,6 +987,20 @@ export async function updateTaskDomain(
   if (input.priority !== undefined && input.priority !== task.priority) {
     patch.priority = input.priority;
     changedFields.push('priority');
+  }
+
+  if (input.taskType !== undefined && input.taskType !== (task.taskType ?? 'feature')) {
+    patch.taskType = input.taskType;
+    changedFields.push('taskType');
+  }
+
+  if (input.checklist !== undefined) {
+    patch.checklist = normalizeAndValidateChecklist(
+      input.checklist,
+      task.checklist,
+      serviceCtx.actorType,
+    );
+    changedFields.push('checklist');
   }
 
   if (input.assigneeId !== undefined) {
@@ -998,6 +1119,13 @@ export async function updateTaskDomain(
     title: updated.title,
     status: updated.status,
     priority: updated.priority,
+    taskType: updated.taskType ?? 'feature',
+    checklist: (updated.checklist ?? []).map((item) => ({
+      id: item.id,
+      text: item.text,
+      done: item.done,
+      kind: item.kind ?? ('acceptance' as TaskChecklistKind),
+    })),
     assigneeId: updated.assigneeId ?? null,
     position: updated.position,
     ...(updatedLabels !== undefined ? { labels: updatedLabels } : {}),
@@ -1328,12 +1456,60 @@ export async function batchReviewDraftsDomain(
   };
 }
 
+export async function updateTaskChecklistDomain(
+  ctx: MutationCtx,
+  serviceCtx: ServiceContext,
+  input: {
+    taskRef: string;
+    checklist: TaskChecklistItemInput[];
+  },
+) {
+  assertPermission(serviceCtx, { minRole: 'member', scope: 'tasks:write' });
+  const task = await resolveTaskRef(ctx, serviceCtx, input.taskRef);
+  assertPermission(serviceCtx, {
+    minRole: 'member',
+    scope: 'tasks:write',
+    projectId: task.projectId,
+  });
+
+  const normalized = normalizeAndValidateChecklist(
+    input.checklist,
+    task.checklist,
+    serviceCtx.actorType,
+  );
+  const now = Date.now();
+  await ctx.db.patch(task._id, {
+    checklist: normalized,
+    updatedAt: now,
+  });
+
+  await recordActivity(ctx, serviceCtx, {
+    projectId: task.projectId,
+    action: 'task.checklist_updated',
+    entityType: 'task',
+    entityId: task._id,
+    metadata: {
+      key: task.key,
+      ...summarizeChecklist(normalized),
+    },
+  });
+
+  return {
+    taskId: task._id,
+    key: task.key,
+    checklist: normalized,
+    checklistSummary: summarizeChecklist(normalized),
+    updatedAt: now,
+  };
+}
+
 export const listTasksInternal = internalQuery({
   args: {
     serviceCtx: serviceCtxValidator,
     projectId: v.id('projects'),
     status: v.optional(v.array(taskStatusValidator)),
     priority: v.optional(v.array(taskPriorityValidator)),
+    taskType: v.optional(v.array(taskTypeValidator)),
     assigneeId: v.optional(v.id('profiles')),
     milestoneId: v.optional(v.id('milestones')),
     cycleId: v.optional(v.id('cycles')),
@@ -1377,6 +1553,8 @@ export const createTaskInternal = internalMutation({
       ),
     ),
     priority: v.optional(taskPriorityValidator),
+    taskType: v.optional(taskTypeValidator),
+    checklist: v.optional(v.array(taskChecklistItemValidator)),
     assigneeId: v.optional(v.id('profiles')),
     parentTaskId: v.optional(v.id('tasks')),
     milestoneId: v.optional(v.id('milestones')),
@@ -1401,6 +1579,8 @@ export const updateTaskInternal = internalMutation({
     description: v.optional(v.string()),
     status: v.optional(taskStatusValidator),
     priority: v.optional(taskPriorityValidator),
+    taskType: v.optional(taskTypeValidator),
+    checklist: v.optional(v.array(taskChecklistItemValidator)),
     assigneeId: v.optional(v.union(v.id('profiles'), v.null())),
     milestoneId: v.optional(v.union(v.id('milestones'), v.null())),
     cycleId: v.optional(v.union(v.id('cycles'), v.null())),
