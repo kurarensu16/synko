@@ -126,6 +126,17 @@ export async function createProjectDomain(
     leadId?: Id<'profiles'>;
     startDate?: string;
     targetDate?: string;
+    initialCycle?: {
+      name?: string;
+      goal?: string;
+      startDate: string;
+      endDate: string;
+    };
+    initialMilestones?: Array<{
+      name: string;
+      description?: string;
+      targetDate?: string;
+    }>;
   },
 ) {
   assertPermission(serviceCtx, { minRole: 'admin', scope: 'projects:write' });
@@ -141,6 +152,32 @@ export async function createProjectDomain(
   const description = input.description ?? '';
   if (description.length > SECURITY_LIMITS.MAX_PROJECT_DESCRIPTION_LENGTH) {
     throw appError('VALIDATION_ERROR', 'Project description exceeds maximum allowed length.');
+  }
+
+  if (input.startDate && input.targetDate && input.targetDate < input.startDate) {
+    throw appError('VALIDATION_ERROR', 'Project target date must be on or after start date.');
+  }
+
+  if (input.initialCycle) {
+    const start = input.initialCycle.startDate.trim();
+    const end = input.initialCycle.endDate.trim();
+    if (!start || !end || end < start) {
+      throw appError('VALIDATION_ERROR', 'Cycle end date must be on or after start date.');
+    }
+  }
+
+  const initialMilestones = input.initialMilestones ?? [];
+  if (initialMilestones.length > 10) {
+    throw appError('VALIDATION_ERROR', 'You can add at most 10 initial milestones at once.');
+  }
+  for (const m of initialMilestones) {
+    const mName = m.name.trim();
+    if (!mName || mName.length > SECURITY_LIMITS.MAX_MILESTONE_NAME_LENGTH) {
+      throw appError(
+        'VALIDATION_ERROR',
+        `Milestone name must be 1-${SECURITY_LIMITS.MAX_MILESTONE_NAME_LENGTH} characters.`,
+      );
+    }
   }
 
   const explicitKey = input.key ? input.key.trim().toUpperCase() : null;
@@ -257,12 +294,83 @@ export async function createProjectDomain(
     }
   }
 
+  let initialCycleId: Id<'cycles'> | null = null;
+  if (input.initialCycle) {
+    const cycleName = (input.initialCycle.name?.trim() || 'Cycle 1').slice(
+      0,
+      SECURITY_LIMITS.MAX_CYCLE_NAME_LENGTH,
+    );
+    const cycleGoal = (input.initialCycle.goal ?? '').trim();
+    const cycleStart = input.initialCycle.startDate.trim();
+    const cycleEnd = input.initialCycle.endDate.trim();
+
+    initialCycleId = await ctx.db.insert('cycles', {
+      organizationId: serviceCtx.organizationId,
+      projectId,
+      number: 1,
+      name: cycleName,
+      goal: cycleGoal,
+      startDate: cycleStart,
+      endDate: cycleEnd,
+      status: 'active',
+      createdBy: serviceCtx.profileId,
+      updatedAt: now,
+    });
+
+    await recordActivity(ctx, serviceCtx, {
+      projectId,
+      action: 'cycle.created',
+      entityType: 'cycle',
+      entityId: initialCycleId,
+      metadata: {
+        number: 1,
+        name: cycleName,
+        status: 'active',
+        startDate: cycleStart,
+        endDate: cycleEnd,
+      },
+    });
+  }
+
+  let milestonesCreated = 0;
+  for (const m of initialMilestones) {
+    const mName = m.name.trim();
+    const mDesc = (m.description ?? '').trim();
+    const mTarget = m.targetDate?.trim() || undefined;
+    const milestoneId = await ctx.db.insert('milestones', {
+      organizationId: serviceCtx.organizationId,
+      projectId,
+      name: mName,
+      description: mDesc,
+      ...(mTarget ? { targetDate: mTarget } : {}),
+      status: 'open',
+      createdBy: serviceCtx.profileId,
+      updatedAt: now,
+    });
+    milestonesCreated++;
+    await recordActivity(ctx, serviceCtx, {
+      projectId,
+      action: 'milestone.created',
+      entityType: 'milestone',
+      entityId: milestoneId,
+      metadata: { name: mName, targetDate: mTarget ?? null },
+    });
+  }
+
   await recordActivity(ctx, serviceCtx, {
     projectId,
     action: 'project.created',
     entityType: 'project',
     entityId: projectId,
-    metadata: { key, name, slug, visibility, template },
+    metadata: {
+      key,
+      name,
+      slug,
+      visibility,
+      template,
+      hasInitialCycle: initialCycleId !== null,
+      milestonesCount: milestonesCreated,
+    },
   });
 
   return {
@@ -277,6 +385,8 @@ export async function createProjectDomain(
     leadId,
     template,
     goalsCount: seededGoals.length,
+    initialCycleId,
+    milestonesCount: milestonesCreated,
     createdAt: now,
     updatedAt: now,
   };

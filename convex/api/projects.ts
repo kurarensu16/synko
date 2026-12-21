@@ -66,6 +66,23 @@ export const create = mutation({
     leadId: v.optional(v.id('profiles')),
     startDate: v.optional(v.string()),
     targetDate: v.optional(v.string()),
+    initialCycle: v.optional(
+      v.object({
+        name: v.optional(v.string()),
+        goal: v.optional(v.string()),
+        startDate: v.string(),
+        endDate: v.string(),
+      }),
+    ),
+    initialMilestones: v.optional(
+      v.array(
+        v.object({
+          name: v.string(),
+          description: v.optional(v.string()),
+          targetDate: v.optional(v.string()),
+        }),
+      ),
+    ),
   },
   handler: async (ctx, args) => {
     const { organizationId, ...input } = args;
