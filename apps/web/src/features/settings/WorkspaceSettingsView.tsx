@@ -344,16 +344,25 @@ export function WorkspaceSettingsView({
         </Box>
       ) : null}
 
-      {/* Members List */}
-      <Box>
-        <Flex justify="space-between" align="center" mb="8px">
+      {/* Members List — split cleanly into Workspace Team vs Project-Only Collaborators */}
+      <Box mb="18px">
+        <Flex justify="space-between" align="center" mb="4px">
           <Text fontSize="13px" fontWeight="600">
-            Members
+            Workspace Team
           </Text>
           <Text fontFamily="mono" fontSize="11px" color="fg.muted">
-            {members ? `${members.length} total` : 'Loading…'}
+            {members
+              ? `${members.filter((m) => m.accessScope !== 'project_guest').length} workspace · ${members.filter((m) => m.accessScope === 'project_guest').length} project-only`
+              : 'Loading…'}
           </Text>
         </Flex>
+        <Text fontSize="12px" color="fg.muted" mb="8px">
+          Core teammates with workspace-level access. For project-only invites, use a project&rsquo;s{' '}
+          <Text as="span" fontWeight="600" color="fg.secondary">
+            Settings → Access &amp; Members
+          </Text>{' '}
+          tab.
+        </Text>
         {memberError ? (
           <Text fontSize="12px" color="danger.fg" mb="8px">
             {memberError}
@@ -367,60 +376,184 @@ export function WorkspaceSettingsView({
           borderRadius="md"
           gap="0"
         >
-          {(members ?? []).map((m, idx, arr) => {
-            const isSelf = currentProfileId === m.profileId;
-            const canEditThisMember =
-              canManage && !isSelf && (role === 'owner' || m.role !== 'owner');
-            return (
-              <Flex
-                key={m.membershipId}
-                minH="44px"
-                px="12px"
-                py="6px"
-                align="center"
-                justify="space-between"
-                gap="10px"
-                borderBottom={idx < arr.length - 1 ? '1px solid' : 'none'}
-                borderColor="border.subtle"
-              >
-                <HStack gap="8px" minW="0">
-                  <Text fontSize="13px" fontWeight="500">
-                    {m.displayName}
-                  </Text>
-                  {isSelf ? (
-                    <Text fontFamily="mono" fontSize="10.5px" color="fg.muted">
-                      (you)
+          {(members ?? [])
+            .filter((m) => m.accessScope !== 'project_guest')
+            .map((m, idx, arr) => {
+              const isSelf = currentProfileId === m.profileId;
+              const canEditThisMember =
+                canManage && !isSelf && (role === 'owner' || m.role !== 'owner');
+              return (
+                <Flex
+                  key={m.membershipId}
+                  minH="44px"
+                  px="12px"
+                  py="6px"
+                  align="center"
+                  justify="space-between"
+                  gap="10px"
+                  borderBottom={idx < arr.length - 1 ? '1px solid' : 'none'}
+                  borderColor="border.subtle"
+                >
+                  <HStack gap="8px" minW="0" wrap="wrap">
+                    <Text fontSize="13px" fontWeight="500">
+                      {m.displayName}
                     </Text>
-                  ) : null}
-                  <Text fontFamily="mono" fontSize="11px" color="fg.muted" truncate>
-                    {m.email}
-                  </Text>
-                </HStack>
+                    {isSelf ? (
+                      <Text fontFamily="mono" fontSize="10.5px" color="fg.muted">
+                        (you)
+                      </Text>
+                    ) : null}
+                    <Text
+                      fontFamily="mono"
+                      fontSize="10px"
+                      px="5px"
+                      py="1px"
+                      borderRadius="xs"
+                      bg="accent.subtle"
+                      border="1px solid"
+                      borderColor="accent.border"
+                      color="accent.solid"
+                    >
+                      WORKSPACE
+                    </Text>
+                    <Text fontFamily="mono" fontSize="11px" color="fg.muted" truncate>
+                      {m.email}
+                    </Text>
+                  </HStack>
 
-                <HStack gap="8px" flexShrink={0}>
-                  {canEditThisMember ? (
-                    <>
-                      <select
-                        value={m.role}
-                        onChange={async (e) => {
-                          setMemberError(null);
-                          try {
-                            await updateMemberRole({
-                              organizationId,
-                              targetUserId: m.userId,
-                              newRole: e.target.value as OrgRole,
-                            });
-                          } catch (err) {
-                            setMemberError(formatConvexError(err, 'Cannot update role.'));
-                          }
-                        }}
-                        style={{ ...nativeSelectStyle, width: '104px', height: '28px', fontSize: '12px' }}
-                      >
-                        {role === 'owner' ? <option value="owner">owner</option> : null}
-                        <option value="admin">admin</option>
-                        <option value="member">member</option>
-                        <option value="viewer">viewer</option>
-                      </select>
+                  <HStack gap="8px" flexShrink={0}>
+                    {canEditThisMember ? (
+                      <>
+                        <select
+                          value={m.role}
+                          onChange={async (e) => {
+                            setMemberError(null);
+                            try {
+                              await updateMemberRole({
+                                organizationId,
+                                targetUserId: m.userId,
+                                newRole: e.target.value as OrgRole,
+                              });
+                            } catch (err) {
+                              setMemberError(formatConvexError(err, 'Cannot update role.'));
+                            }
+                          }}
+                          style={{ ...nativeSelectStyle, width: '104px', height: '28px', fontSize: '12px' }}
+                        >
+                          {role === 'owner' ? <option value="owner">owner</option> : null}
+                          <option value="admin">admin</option>
+                          <option value="member">member</option>
+                          <option value="viewer">viewer</option>
+                        </select>
+                        <Button
+                          size="xs"
+                          variant="ghost"
+                          color="danger.fg"
+                          _hover={{ bg: 'danger.bg' }}
+                          onClick={async () => {
+                            setMemberError(null);
+                            try {
+                              await removeMember({ organizationId, targetUserId: m.userId });
+                            } catch (err) {
+                              setMemberError(formatConvexError(err, 'Cannot remove member.'));
+                            }
+                          }}
+                        >
+                          <Trash size={12} />
+                        </Button>
+                      </>
+                    ) : (
+                      <Text fontFamily="mono" fontSize="11.5px" color="fg.secondary">
+                        {m.role}
+                      </Text>
+                    )}
+                  </HStack>
+                </Flex>
+              );
+            })}
+        </VStack>
+      </Box>
+
+      {(members ?? []).some((m) => m.accessScope === 'project_guest') ? (
+        <Box>
+          <Flex justify="space-between" align="center" mb="4px">
+            <Text fontSize="13px" fontWeight="600">
+              Project-Only Collaborators
+            </Text>
+            <Text fontFamily="mono" fontSize="11px" color="agent.tint">
+              {(members ?? []).filter((m) => m.accessScope === 'project_guest').length} scoped
+            </Text>
+          </Flex>
+          <Text fontSize="12px" color="fg.muted" mb="8px">
+            Restricted strictly to the project(s) shown below; other private projects stay hidden.
+          </Text>
+          <VStack
+            align="stretch"
+            bg="bg.surface"
+            border="1px solid"
+            borderColor="border.subtle"
+            borderRadius="md"
+            gap="0"
+          >
+            {(members ?? [])
+              .filter((m) => m.accessScope === 'project_guest')
+              .map((m, idx, arr) => {
+                const isSelf = currentProfileId === m.profileId;
+                const canEditThisMember = canManage && !isSelf;
+                return (
+                  <Flex
+                    key={m.membershipId}
+                    minH="44px"
+                    px="12px"
+                    py="7px"
+                    align="center"
+                    justify="space-between"
+                    gap="10px"
+                    borderBottom={idx < arr.length - 1 ? '1px solid' : 'none'}
+                    borderColor="border.subtle"
+                  >
+                    <Box minW="0">
+                      <HStack gap="7px" wrap="wrap">
+                        <Text fontSize="13px" fontWeight="500">
+                          {m.displayName}
+                        </Text>
+                        <Text
+                          fontFamily="mono"
+                          fontSize="10px"
+                          px="5px"
+                          py="1px"
+                          borderRadius="xs"
+                          bg="agent.subtle"
+                          border="1px solid"
+                          borderColor="agent.border"
+                          color="agent.tint"
+                        >
+                          PROJECT ONLY
+                        </Text>
+                        <Text fontFamily="mono" fontSize="11px" color="fg.muted" truncate>
+                          {m.email}
+                        </Text>
+                      </HStack>
+                      <HStack gap="5px" mt="4px" wrap="wrap">
+                        {m.projects.map((p) => (
+                          <Text
+                            key={p.projectId}
+                            fontFamily="mono"
+                            fontSize="10.5px"
+                            px="5px"
+                            py="1px"
+                            borderRadius="xs"
+                            bg="bg.input"
+                            border="1px solid"
+                            borderColor="border.subtle"
+                            color="fg.default"
+                          >
+                            {p.key} · {p.name} ({p.role})
+                          </Text>
+                        ))}
+                      </HStack>
+                    </Box>
+                    {canEditThisMember ? (
                       <Button
                         size="xs"
                         variant="ghost"
@@ -431,24 +564,19 @@ export function WorkspaceSettingsView({
                           try {
                             await removeMember({ organizationId, targetUserId: m.userId });
                           } catch (err) {
-                            setMemberError(formatConvexError(err, 'Cannot remove member.'));
+                            setMemberError(formatConvexError(err, 'Cannot remove collaborator.'));
                           }
                         }}
                       >
                         <Trash size={12} />
                       </Button>
-                    </>
-                  ) : (
-                    <Text fontFamily="mono" fontSize="11.5px" color="fg.secondary">
-                      {m.role}
-                    </Text>
-                  )}
-                </HStack>
-              </Flex>
-            );
-          })}
-        </VStack>
-      </Box>
+                    ) : null}
+                  </Flex>
+                );
+              })}
+          </VStack>
+        </Box>
+      ) : null}
     </Box>
   );
 }

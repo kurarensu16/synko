@@ -44,6 +44,7 @@ export async function listProjectMembersDomain(
     email: string;
     role: ProjectRole | 'owner';
     workspaceRole: string;
+    accessScope: 'workspace_owner' | 'workspace_team' | 'project_guest';
     isWorkspaceOwner: boolean;
     joinedAt: number;
   }> = [];
@@ -60,6 +61,7 @@ export async function listProjectMembersDomain(
         email: profile?.email ?? '',
         role: 'owner',
         workspaceRole: om.role,
+        accessScope: 'workspace_owner',
         isWorkspaceOwner: true,
         joinedAt: pm?.joinedAt ?? om.joinedAt,
       });
@@ -70,13 +72,15 @@ export async function listProjectMembersDomain(
     const om = orgByUser.get(pm.userId);
     if (om?.role === 'owner') continue;
     const profile = await ctx.db.get(pm.profileId);
+    const workspaceRole = om?.role ?? 'viewer';
     members.push({
       userId: pm.userId,
       profileId: pm.profileId,
       displayName: profile?.displayName ?? 'Member',
       email: profile?.email ?? '',
       role: pm.role,
-      workspaceRole: om?.role ?? 'viewer',
+      workspaceRole,
+      accessScope: workspaceRole === 'viewer' ? 'project_guest' : 'workspace_team',
       isWorkspaceOwner: false,
       joinedAt: pm.joinedAt,
     });

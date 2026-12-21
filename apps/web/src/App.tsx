@@ -40,6 +40,7 @@ import { ProjectOverview } from './features/overview/ProjectOverview';
 import { WorkspaceOverview } from './features/overview/WorkspaceOverview';
 import { ProjectPlanningView } from './features/planning/ProjectPlanningView';
 import { SettingsView, type SettingsSection } from './features/settings/SettingsView';
+import { ProjectSettingsView } from './features/settings/ProjectSettingsView';
 import { AgentDraftsView } from './features/tasks/AgentDraftsView';
 import { MyTasksView } from './features/tasks/MyTasksView';
 import { ProjectCalendarView } from './features/tasks/ProjectCalendarView';
@@ -87,7 +88,8 @@ type ViewState =
         | 'planning'
         | 'documents'
         | 'development'
-        | 'activity';
+        | 'activity'
+        | 'settings';
       docId?: Id<'documents'>;
       cycleId?: Id<'cycles'>;
       milestoneId?: Id<'milestones'>;
@@ -910,6 +912,14 @@ function AuthenticatedWorkbench() {
                     setView({ kind: 'project', projectId: activeProject.id, tab: 'activity' })
                   }
                 />
+                <SidebarItem
+                  icon={<GearSix size={17} />}
+                  label="Settings"
+                  active={view.tab === 'settings'}
+                  onClick={() =>
+                    setView({ kind: 'project', projectId: activeProject.id, tab: 'settings' })
+                  }
+                />
               </VStack>
             ) : (
               /* WORKSPACE-SCOPED SIDEBAR (Clean top-level org navigation) */
@@ -1046,11 +1056,9 @@ function AuthenticatedWorkbench() {
               onOpenBoardForMilestone={(milestoneId) =>
                 setView({ kind: 'project', projectId: view.projectId, tab: 'tasks', milestoneId })
               }
-              onInviteClick={() => {
-                document
-                  .getElementById('project-members')
-                  ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              }}
+              onInviteClick={() =>
+                setView({ kind: 'project', projectId: view.projectId, tab: 'settings' })
+              }
               onNavigateTab={(tab) => setView({ kind: 'project', projectId: view.projectId, tab })}
             />
           ) : view.tab === 'tasks' ? (
@@ -1065,14 +1073,9 @@ function AuthenticatedWorkbench() {
               initialCycleId={view.cycleId ?? null}
               initialMilestoneId={view.milestoneId ?? null}
               onOpenTask={(key) => setOpenTaskRef(key)}
-              onInviteClick={() => {
-                setView({ kind: 'project', projectId: view.projectId, tab: 'overview' });
-                setTimeout(() => {
-                  document
-                    .getElementById('project-members')
-                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                }, 120);
-              }}
+              onInviteClick={() =>
+                setView({ kind: 'project', projectId: view.projectId, tab: 'settings' })
+              }
               createOpen={createTaskOpen}
               onOpenCreate={() => setCreateTaskOpen(true)}
               onCloseCreate={() => setCreateTaskOpen(false)}
@@ -1087,14 +1090,9 @@ function AuthenticatedWorkbench() {
                 (activeProject?.myRole ?? activeOrg.role) === 'admin'
               }
               onOpenTask={(key) => setOpenTaskRef(key)}
-              onInviteClick={() => {
-                setView({ kind: 'project', projectId: view.projectId, tab: 'overview' });
-                setTimeout(() => {
-                  document
-                    .getElementById('project-members')
-                    ?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-                }, 120);
-              }}
+              onInviteClick={() =>
+                setView({ kind: 'project', projectId: view.projectId, tab: 'settings' })
+              }
             />
           ) : view.tab === 'drafts' ? (
             <AgentDraftsView
@@ -1136,6 +1134,17 @@ function AuthenticatedWorkbench() {
               organizationId={activeOrg.id}
               projectId={view.projectId}
               onOpenTask={(key) => setOpenTaskRef(key)}
+            />
+          ) : view.tab === 'settings' ? (
+            <ProjectSettingsView
+              organizationId={activeOrg.id}
+              projectId={view.projectId}
+              canAdmin={
+                (activeProject?.myRole ?? activeOrg.role) === 'owner' ||
+                (activeProject?.myRole ?? activeOrg.role) === 'admin'
+              }
+              isWorkspaceOwner={activeOrg.role === 'owner'}
+              onProjectDeleted={() => setView({ kind: 'workspace-projects' })}
             />
           ) : (
             <ActivityFeedView
