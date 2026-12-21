@@ -14,11 +14,12 @@ import {
   LinkBreak,
   MagnifyingGlass,
   Plus,
+  ShieldCheck,
   Trash,
   UploadSimple,
   X,
 } from '@phosphor-icons/react';
-import type { DocumentType } from '@synko/shared';
+import type { DocumentApprovalStatus, DocumentType } from '@synko/shared';
 import { useMutation, useQuery } from 'convex/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActorBadge } from '../../components/ActorBadge';
@@ -41,14 +42,40 @@ import {
 interface ProjectDocumentsViewProps {
   organizationId: Id<'organizations'>;
   projectId: Id<'projects'>;
+  canWrite?: boolean;
   canDelete: boolean;
   initialDocId?: Id<'documents'> | null;
   onOpenTask: (taskKey: string) => void;
 }
 
+const APPROVAL_META: Record<
+  DocumentApprovalStatus,
+  { label: string; bg: string; border: string; fg: string }
+> = {
+  draft: {
+    label: 'Draft',
+    bg: 'bg.input',
+    border: 'border.subtle',
+    fg: 'fg.muted',
+  },
+  in_review: {
+    label: 'In Review',
+    bg: 'warning.bg',
+    border: 'warning.border',
+    fg: 'warning.fg',
+  },
+  approved: {
+    label: 'Approved',
+    bg: 'success.bg',
+    border: 'success.border',
+    fg: 'success.fg',
+  },
+};
+
 export function ProjectDocumentsView({
   organizationId,
   projectId,
+  canWrite = true,
   canDelete,
   initialDocId,
   onOpenTask,
@@ -134,6 +161,8 @@ export function ProjectDocumentsView({
   const deleteDoc = useMutation(api.api.documents.remove);
   const restoreVersion = useMutation(api.api.documents.restoreVersion);
   const linkTaskMutation = useMutation(api.api.documents.linkTask);
+  const setApproval = useMutation(api.api.documents.setApproval);
+  const [approvalBusy, setApprovalBusy] = useState(false);
 
   useEffect(() => {
     if (activeDoc && !creatingNew) {
@@ -529,9 +558,22 @@ export function ProjectDocumentsView({
                                 {doc.title}
                               </Text>
                             </HStack>
-                            <Text fontFamily="mono" fontSize="11px" color="fg.muted" flexShrink={0}>
-                              v{doc.currentVersion}
-                            </Text>
+                            <HStack gap="5px" flexShrink={0}>
+                              {(doc.approvalStatus ?? 'draft') !== 'draft' ? (
+                                <Box
+                                  w="6px"
+                                  h="6px"
+                                  borderRadius="full"
+                                  bg={
+                                    doc.approvalStatus === 'approved' ? 'success.fg' : 'warning.fg'
+                                  }
+                                  title={APPROVAL_META[doc.approvalStatus ?? 'draft'].label}
+                                />
+                              ) : null}
+                              <Text fontFamily="mono" fontSize="11px" color="fg.muted">
+                                v{doc.currentVersion}
+                              </Text>
+                            </HStack>
                           </Flex>
                         );
                       })}
@@ -569,6 +611,32 @@ export function ProjectDocumentsView({
                     <Text fontSize="14px" fontWeight="600" truncate>
                       {activeDoc.title}
                     </Text>
+                    {(() => {
+                      const st: DocumentApprovalStatus = activeDoc.approvalStatus ?? 'draft';
+                      const meta = APPROVAL_META[st];
+                      return (
+                        <Text
+                          fontFamily="mono"
+                          fontSize="10.5px"
+                          fontWeight="600"
+                          px="7px"
+                          py="1px"
+                          borderRadius="full"
+                          bg={meta.bg}
+                          color={meta.fg}
+                          border="1px solid"
+                          borderColor={meta.border}
+                          flexShrink={0}
+                          title={
+                            st === 'approved' && activeDoc.approvedBy
+                              ? `Approved by ${activeDoc.approvedBy.displayName}`
+                              : meta.label
+                          }
+                        >
+                          {meta.label}
+                        </Text>
+                      );
+                    })()}
                     <Text fontFamily="mono" fontSize="11.5px" color="fg.muted">
                       v{activeDoc.currentVersion}
                     </Text>
@@ -630,6 +698,77 @@ export function ProjectDocumentsView({
                   </>
                 ) : activeDoc ? (
                   <>
+                    {canWrite && (activeDoc.approvalStatus ?? 'draft') === 'draft' ? (
+                      <Button
+                        size="xs"
+                        variant="outline"
+                        disabled={approvalBusy}
+                        onClick={async () => {
+                          setApprovalBusy(true);
+                          try {
+                            await setApproval({
+                              organizationId,
+                              documentId: activeDoc.id,
+                              approvalStatus: 'in_review',
+                            });
+                          } finally {
+                            setApprovalBusy(false);
+                          }
+                        }}
+                      >
+                        Request Review
+                      </Button>
+                    ) : null}
+
+                    {canDelete && (activeDoc.approvalStatus ?? 'draft') !== 'approved' ? (
+                      <Button
+                        size="xs"
+                        bg="success.bg"
+                        color="success.fg"
+                        border="1px solid"
+                        borderColor="success.border"
+                        disabled={approvalBusy}
+                        onClick={async () => {
+                          setApprovalBusy(true);
+                          try {
+                            await setApproval({
+                              organizationId,
+                              documentId: activeDoc.id,
+                              approvalStatus: 'approved',
+                            });
+                          } finally {
+                            setApprovalBusy(false);
+                          }
+                        }}
+                      >
+                        <ShieldCheck size={13} />
+                        Approve Spec
+                      </Button>
+                    ) : null}
+
+                    {canWrite && (activeDoc.approvalStatus ?? 'draft') !== 'draft' ? (
+                      <Button
+                        size="xs"
+                        variant="ghost"
+                        color="fg.muted"
+                        disabled={approvalBusy}
+                        onClick={async () => {
+                          setApprovalBusy(true);
+                          try {
+                            await setApproval({
+                              organizationId,
+                              documentId: activeDoc.id,
+                              approvalStatus: 'draft',
+                            });
+                          } finally {
+                            setApprovalBusy(false);
+                          }
+                        }}
+                      >
+                        Reopen Draft
+                      </Button>
+                    ) : null}
+
                     {checklistInfo.checklistCount > 0 ? (
                       <Button
                         size="xs"

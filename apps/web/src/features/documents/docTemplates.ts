@@ -80,6 +80,58 @@ Who encounters this problem and what workflow is blocked?
 `,
   },
   {
+    id: 'stride',
+    label: 'Threat Model (STRIDE)',
+    documentType: 'architecture',
+    defaultTitle: 'STRIDE Threat Model',
+    content: `# STRIDE Threat Model
+
+## Scope & Trust Boundaries
+- **Assets:** User data, auth tokens, tenant records, external integrations.
+- **Trust Boundaries:** Browser client → Convex API / HTTP routes → External webhooks.
+
+## STRIDE Risk Matrix
+| Category | Threat Scenario | Mitigation | Status |
+|---|---|---|---|
+| **S**poofing | Forged token or identity | Enforce \`requireUserContext\` / SHA-256 token lookup | Open |
+| **T**ampering | Cross-tenant or unauthorized mutation | Verify \`organizationId\` & \`projectId\` in domain layer | Open |
+| **R**epudiation | Unattributed destructive changes | Write \`activityLogs\` atomically in same mutation | Open |
+| **I**nformation Disclosure | IDOR / secret leakage in logs | Throw \`NOT_FOUND\` cross-tenant; never log tokens | Open |
+| **D**enial of Service | Unbounded payloads or flood | Enforce \`SECURITY_LIMITS\` & rate limiter | Open |
+| **E**levation of Privilege | Viewer/agent bypassing role gates | Server-side RBAC + human-only approval checks | Open |
+
+## Security Verification Checklist
+- [ ] Cross-tenant isolation tested with negative \`NOT_FOUND\` assertions [high]
+- [ ] Role & scope boundaries enforced in domain code (never UI-only) [high]
+- [ ] Secrets and PII excluded from error messages and audit metadata [high]
+`,
+  },
+  {
+    id: 'postmortem',
+    label: 'Incident Post-Mortem',
+    documentType: 'general',
+    defaultTitle: `Incident Post-Mortem — ${new Date().toISOString().slice(0, 10)}`,
+    content: `# Incident Post-Mortem (${new Date().toISOString().slice(0, 10)})
+
+## Summary & Impact
+- **Severity:** SEV-2
+- **Duration:** Start UTC → Resolved UTC
+- **User Impact:** Describe affected workflows or tenants.
+
+## Timeline
+- \`HH:MM\` — Alert or report received.
+- \`HH:MM\` — Root cause identified.
+- \`HH:MM\` — Fix deployed and verified.
+
+## Root Cause
+Explain the underlying technical trigger and why existing guards did not catch it.
+
+## Corrective Actions
+- [ ] Add regression test covering the failure mode [high]
+- [ ] Harden validation, monitoring, or alerting [medium]
+`,
+  },
+  {
     id: 'meeting',
     label: 'Meeting Notes',
     documentType: 'meeting_notes',

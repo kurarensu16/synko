@@ -1123,11 +1123,16 @@ function AuthenticatedWorkbench() {
               onOpenBoardForMilestone={(milestoneId) =>
                 setView({ kind: 'project', projectId: view.projectId, tab: 'tasks', milestoneId })
               }
+              onOpenTask={(key) => setOpenTaskRef(key)}
+              onOpenDocument={(docId) =>
+                setView({ kind: 'project', projectId: view.projectId, tab: 'documents', docId })
+              }
             />
           ) : view.tab === 'documents' ? (
             <ProjectDocumentsView
               organizationId={activeOrg.id}
               projectId={view.projectId}
+              canWrite={(activeProject?.myRole ?? activeOrg.role) !== 'viewer'}
               canDelete={
                 (activeProject?.myRole ?? activeOrg.role) === 'owner' ||
                 (activeProject?.myRole ?? activeOrg.role) === 'admin'

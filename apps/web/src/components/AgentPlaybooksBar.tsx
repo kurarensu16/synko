@@ -58,6 +58,14 @@ const PLAYBOOKS: PlaybookDef[] = [
     buildInstruction: (_id, key) =>
       `Use Synko MCP prompt code_review_context for task ${key}-1 (replace with target task key). Call get_task_context and read linked spec docs to build a concise code review checklist.`,
   },
+  {
+    id: 'security_review',
+    label: 'Security Review (SSDLC)',
+    promptName: 'security_review_context',
+    description: 'Audit AuthZ, tenant isolation, validation, secrets, and linked STRIDE specs',
+    buildInstruction: (_id, key) =>
+      `Use Synko MCP prompt security_review_context for task ${key}-1 (replace with target task key). Inspect taskType, security checklist, linked STRIDE/spec approval status, and PRs against SSDLC controls.`,
+  },
 ];
 
 export function AgentPlaybooksBar({

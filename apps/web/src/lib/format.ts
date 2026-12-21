@@ -84,6 +84,11 @@ export function formatActivitySummary(
       return { text: `commented on`, taskKey: key };
     case 'task.comment_deleted':
       return { text: `removed a comment on`, taskKey: key };
+    case 'task.checklist_updated':
+      return {
+        text: `updated checklist (${num('done') ?? 0}/${num('total') ?? 0}) on`,
+        taskKey: key,
+      };
     case 'tasks.bulk_imported':
       return { text: `imported ${num('createdCount') ?? ''} tasks`.trim() };
     case 'tasks.drafts_bulk_approved':
@@ -104,6 +109,14 @@ export function formatActivitySummary(
       return { text: `deleted doc ${label}`.trim() };
     case 'document.task_linked':
       return { text: `linked spec to`, taskKey: key };
+    case 'document.approval_updated': {
+      const toStatus = str('toStatus');
+      return {
+        text: toStatus
+          ? `marked doc ${label} ${toStatus.replace('_', ' ')}`.trim()
+          : `updated approval on ${label}`.trim(),
+      };
+    }
     case 'milestone.created':
       return { text: `created milestone ${label}`.trim() };
     case 'milestone.updated': {

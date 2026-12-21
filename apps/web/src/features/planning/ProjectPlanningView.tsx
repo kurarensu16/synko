@@ -10,12 +10,14 @@ import {
   Play,
   Plus,
   Repeat,
+  ShieldCheck,
   Trash,
 } from '@phosphor-icons/react';
 import { useMutation, useQuery } from 'convex/react';
 import { useState, type FormEvent } from 'react';
 import { formatConvexError, nativeSelectStyle } from '../../lib/format';
 import { MemberWorkloadStrip } from './MemberWorkloadStrip';
+import { MilestoneReleaseModal } from './MilestoneReleaseModal';
 import { ProjectRoadmapView } from './ProjectRoadmapView';
 
 interface ProjectPlanningViewProps {
@@ -24,6 +26,8 @@ interface ProjectPlanningViewProps {
   canDelete: boolean;
   onOpenBoardForCycle: (cycleId: Id<'cycles'>) => void;
   onOpenBoardForMilestone: (milestoneId: Id<'milestones'>) => void;
+  onOpenTask?: (taskKey: string) => void;
+  onOpenDocument?: (docId: Id<'documents'>) => void;
 }
 
 function isoDateOffset(daysFromToday: number): string {
@@ -37,6 +41,8 @@ export function ProjectPlanningView({
   canDelete,
   onOpenBoardForCycle,
   onOpenBoardForMilestone,
+  onOpenTask,
+  onOpenDocument,
 }: ProjectPlanningViewProps) {
   const [subTab, setSubTab] = useState<'cycles' | 'milestones' | 'roadmap'>('cycles');
   const cycles = useQuery(api.api.projects.listCycles, { organizationId, projectId });
@@ -63,6 +69,9 @@ export function ProjectPlanningView({
   // Complete Cycle carry-over modal state
   const [completingCycleId, setCompletingCycleId] = useState<Id<'cycles'> | null>(null);
   const [carryOverTargetId, setCarryOverTargetId] = useState<string>('');
+
+  // Milestone Release Readiness & Changelog modal
+  const [releaseMilestoneId, setReleaseMilestoneId] = useState<Id<'milestones'> | null>(null);
 
   // New Milestone form state
   const [showMilestoneForm, setShowMilestoneForm] = useState(false);
@@ -629,6 +638,14 @@ export function ProjectPlanningView({
                         <Button
                           size="xs"
                           variant="outline"
+                          onClick={() => setReleaseMilestoneId(m.id)}
+                        >
+                          <ShieldCheck size={13} />
+                          Release Check
+                        </Button>
+                        <Button
+                          size="xs"
+                          variant="outline"
                           onClick={() =>
                             void updateMilestone({
                               organizationId,
@@ -760,6 +777,14 @@ export function ProjectPlanningView({
           </Box>
         </Flex>
       ) : null}
+      {/* Milestone Release Readiness & Changelog Modal */}
+      <MilestoneReleaseModal
+        organizationId={organizationId}
+        milestoneId={releaseMilestoneId}
+        onClose={() => setReleaseMilestoneId(null)}
+        onOpenTask={onOpenTask}
+        onOpenDocument={onOpenDocument}
+      />
     </Box>
   );
 }
