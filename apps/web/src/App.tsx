@@ -224,7 +224,11 @@ function AuthenticatedWorkbench() {
       if (e.key === '[') {
         e.preventDefault();
         setSidebarOpen((v) => !v);
-      } else if (e.key.toLowerCase() === 'c' && view.kind === 'project') {
+      } else if (
+        e.key.toLowerCase() === 'c' &&
+        view.kind === 'project' &&
+        (activeProject?.myRole ?? activeOrg?.role) !== 'viewer'
+      ) {
         e.preventDefault();
         setView({ kind: 'project', projectId: view.projectId, tab: 'tasks' });
         setCreateTaskOpen(true);
@@ -1066,6 +1070,8 @@ function AuthenticatedWorkbench() {
               organizationId={activeOrg.id}
               projectId={view.projectId}
               projectKey={activeProject?.key}
+              currentProfileId={me.profile.id}
+              canWrite={(activeProject?.myRole ?? activeOrg.role) !== 'viewer'}
               canInvite={
                 (activeProject?.myRole ?? activeOrg.role) === 'owner' ||
                 (activeProject?.myRole ?? activeOrg.role) === 'admin'

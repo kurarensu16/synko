@@ -4,6 +4,7 @@ import type { Id } from '@convex/_generated/dataModel';
 import {
   CalendarBlank,
   ChatCircle,
+  Eye,
   FileText,
   Funnel,
   GitBranch,
@@ -13,6 +14,7 @@ import {
   Plus,
   SlidersHorizontal,
   UploadSimple,
+  User,
   X,
 } from '@phosphor-icons/react';
 import type { TaskStatus } from '@synko/shared';
@@ -113,6 +115,8 @@ interface ProjectTasksViewProps {
   organizationId: Id<'organizations'>;
   projectId: Id<'projects'>;
   projectKey?: string;
+  currentProfileId?: Id<'profiles'> | null;
+  canWrite?: boolean;
   canInvite?: boolean;
   initialCycleId?: Id<'cycles'> | null;
   initialMilestoneId?: Id<'milestones'> | null;
@@ -127,6 +131,8 @@ export function ProjectTasksView({
   organizationId,
   projectId,
   projectKey,
+  currentProfileId = null,
+  canWrite = true,
   canInvite = false,
   initialCycleId,
   initialMilestoneId,
@@ -138,6 +144,8 @@ export function ProjectTasksView({
 }: ProjectTasksViewProps) {
   const [viewMode, setViewMode] = useState<'board' | 'list'>('board');
   const [search, setSearch] = useState('');
+  const [selectedStatuses, setSelectedStatuses] = useState<TaskStatus[]>([]);
+  const [mineOnly, setMineOnly] = useState(false);
   const [overdueOnly, setOverdueOnly] = useState(false);
   const [unassignedOnly, setUnassignedOnly] = useState(false);
   const [selectedLabelId, setSelectedLabelId] = useState<string>('');
@@ -190,19 +198,39 @@ export function ProjectTasksView({
   const taskData = useQuery(api.api.tasks.listByProject, {
     organizationId,
     projectId,
+    ...(selectedStatuses.length > 0 ? { status: selectedStatuses } : {}),
+    ...(mineOnly && currentProfileId ? { assigneeId: currentProfileId } : {}),
     ...(search.trim() ? { search: search.trim() } : {}),
     ...(selectedLabelId ? { labelId: selectedLabelId as Id<'labels'> } : {}),
     ...(selectedCycleId ? { cycleId: selectedCycleId as Id<'cycles'> } : {}),
     ...(selectedMilestoneId ? { milestoneId: selectedMilestoneId as Id<'milestones'> } : {}),
     overdueOnly,
-    unassignedOnly,
+    unassignedOnly: mineOnly ? false : unassignedOnly,
     limit: 100,
   });
 
   const createTask = useMutation(api.api.tasks.create);
   const moveCard = useMutation(api.api.tasks.moveCard);
 
+  const toggleStatusFilter = (status: TaskStatus) => {
+    setSelectedStatuses((cur) =>
+      cur.includes(status) ? cur.filter((s) => s !== status) : [...cur, status],
+    );
+  };
+
+  const clearAllFilters = () => {
+    setSelectedStatuses([]);
+    setMineOnly(false);
+    setOverdueOnly(false);
+    setUnassignedOnly(false);
+    setSelectedLabelId('');
+    setSelectedCycleId('');
+    setSelectedMilestoneId('');
+  };
+
   const activeFilterCount =
+    (selectedStatuses.length > 0 ? 1 : 0) +
+    (mineOnly ? 1 : 0) +
     (overdueOnly ? 1 : 0) +
     (unassignedOnly ? 1 : 0) +
     (selectedLabelId ? 1 : 0) +
@@ -227,6 +255,9 @@ export function ProjectTasksView({
 
   const visibleColumns = useMemo(() => {
     return BOARD_COLUMNS.filter((col) => {
+      if (selectedStatuses.length > 0) {
+        return selectedStatuses.includes(col.status);
+      }
       if (col.status === 'backlog' && !displayPrefs.showBacklog) return false;
       if (displayPrefs.hideEmptyColumns) {
         const count = groupedByStatus.get(col.status)?.length ?? 0;
@@ -234,11 +265,11 @@ export function ProjectTasksView({
       }
       return true;
     });
-  }, [displayPrefs, groupedByStatus, inlineAddColumn]);
+  }, [displayPrefs, groupedByStatus, inlineAddColumn, selectedStatuses]);
 
   const handleDropOnColumn = async (targetStatus: TaskStatus) => {
     setDropColumn(null);
-    if (!dragTaskId) return;
+    if (!canWrite || !dragTaskId) return;
     const colTasks = groupedByStatus.get(targetStatus) ?? [];
     const tailPos =
       colTasks.length > 0 ? colTasks[colTasks.length - 1]!.position + 1000 : 1000;
@@ -327,6 +358,29 @@ export function ProjectTasksView({
             </Button>
           </HStack>
 
+          {/* 1-Click "Mine" Toggle Pill (filters to caller's assigned tasks in this project) */}
+          {currentProfileId ? (
+            <Button
+              size="xs"
+              h="30px"
+              bg={mineOnly ? 'accent.subtle' : 'bg.surface'}
+              color={mineOnly ? 'accent.solid' : 'fg.secondary'}
+              border="1px solid"
+              borderColor={mineOnly ? 'accent.border' : 'border.default'}
+              onClick={() => {
+                setMineOnly((v) => {
+                  const next = !v;
+                  if (next) setUnassignedOnly(false);
+                  return next;
+                });
+              }}
+              title="Show only tasks assigned to you in this project"
+            >
+              <User size={13} />
+              Mine
+            </Button>
+          ) : null}
+
           {/* Compact Filter Popover (keeps toolbar on one clean row) */}
           <Box position="relative" onClick={(e) => e.stopPropagation()}>
             <Button
@@ -379,13 +433,7 @@ export function ProjectTasksView({
                       variant="ghost"
                       h="22px"
                       fontSize="11px"
-                      onClick={() => {
-                        setOverdueOnly(false);
-                        setUnassignedOnly(false);
-                        setSelectedLabelId('');
-                        setSelectedCycleId('');
-                        setSelectedMilestoneId('');
-                      }}
+                      onClick={clearAllFilters}
                     >
                       Clear all
                     </Button>
@@ -393,6 +441,33 @@ export function ProjectTasksView({
                 </Flex>
 
                 <VStack align="stretch" gap="10px">
+                  <Box>
+                    <Text fontSize="11px" color="fg.muted" mb="5px">
+                      STATUS
+                    </Text>
+                    <Flex gap="5px" wrap="wrap">
+                      {BOARD_COLUMNS.map((col) => {
+                        const active = selectedStatuses.includes(col.status);
+                        return (
+                          <Button
+                            key={col.status}
+                            size="xs"
+                            h="24px"
+                            px="7px"
+                            bg={active ? col.pillBg : 'bg.input'}
+                            color={active ? col.pillColor : 'fg.secondary'}
+                            border="1px solid"
+                            borderColor={active ? col.pillBorder : 'border.subtle'}
+                            onClick={() => toggleStatusFilter(col.status)}
+                          >
+                            <StatusIcon status={col.status} size={11} />
+                            {col.label}
+                          </Button>
+                        );
+                      })}
+                    </Flex>
+                  </Box>
+
                   <HStack gap="6px">
                     <Button
                       size="xs"
@@ -414,7 +489,13 @@ export function ProjectTasksView({
                       color={unassignedOnly ? 'accent.solid' : 'fg.secondary'}
                       border="1px solid"
                       borderColor={unassignedOnly ? 'accent.border' : 'border.subtle'}
-                      onClick={() => setUnassignedOnly((v) => !v)}
+                      onClick={() => {
+                        setUnassignedOnly((v) => {
+                          const next = !v;
+                          if (next) setMineOnly(false);
+                          return next;
+                        });
+                      }}
                     >
                       Unassigned
                     </Button>
@@ -492,13 +573,7 @@ export function ProjectTasksView({
               px="6px"
               fontSize="11.5px"
               color="fg.muted"
-              onClick={() => {
-                setOverdueOnly(false);
-                setUnassignedOnly(false);
-                setSelectedLabelId('');
-                setSelectedCycleId('');
-                setSelectedMilestoneId('');
-              }}
+              onClick={clearAllFilters}
             >
               <X size={12} />
               Clear
@@ -625,28 +700,49 @@ export function ProjectTasksView({
             ) : null}
           </Box>
 
-          <Button
-            size="xs"
-            variant="outline"
-            onClick={() => setImportOpen(true)}
-          >
-            <UploadSimple size={14} />
-            Import
-          </Button>
+          {canWrite ? (
+            <>
+              <Button
+                size="xs"
+                variant="outline"
+                onClick={() => setImportOpen(true)}
+              >
+                <UploadSimple size={14} />
+                Import
+              </Button>
 
-          <Button
-            size="xs"
-            bg="accent.solid"
-            color="#FFFFFF"
-            _hover={{ bg: 'accent.hover' }}
-            onClick={() => {
-              setDefaultCreateStatus('todo');
-              onOpenCreate();
-            }}
-          >
-            <Plus size={14} />
-            New Task
-          </Button>
+              <Button
+                size="xs"
+                bg="accent.solid"
+                color="#FFFFFF"
+                _hover={{ bg: 'accent.hover' }}
+                onClick={() => {
+                  setDefaultCreateStatus('todo');
+                  onOpenCreate();
+                }}
+              >
+                <Plus size={14} />
+                New Task
+              </Button>
+            </>
+          ) : (
+            <HStack
+              gap="5px"
+              px="8px"
+              h="28px"
+              borderRadius="md"
+              bg="bg.surface"
+              border="1px solid"
+              borderColor="border.subtle"
+              color="fg.muted"
+              title="You have read-only viewer access on this project"
+            >
+              <Eye size={13} />
+              <Text fontFamily="mono" fontSize="11px">
+                View only
+              </Text>
+            </HStack>
+          )}
 
           <MemberPresenceStrip
             organizationId={organizationId}
@@ -656,6 +752,57 @@ export function ProjectTasksView({
             onInviteClick={onInviteClick}
           />
         </HStack>
+      </Flex>
+
+      {/* Slim 1-Click Status Filter Strip (Backlog · Todo · In Progress · In Review · Done) */}
+      <Flex
+        px="20px"
+        py="7px"
+        borderBottom="1px solid"
+        borderColor="border.subtle"
+        align="center"
+        gap="6px"
+        wrap="wrap"
+        flexShrink={0}
+        bg="bg.canvas"
+      >
+        <Text fontFamily="mono" fontSize="10.5px" color="fg.muted" mr="2px">
+          STATUS
+        </Text>
+        <Button
+          size="xs"
+          h="24px"
+          px="8px"
+          variant="ghost"
+          bg={selectedStatuses.length === 0 ? 'bg.surface.active' : 'transparent'}
+          color={selectedStatuses.length === 0 ? 'fg.default' : 'fg.secondary'}
+          border="1px solid"
+          borderColor={selectedStatuses.length === 0 ? 'border.default' : 'border.subtle'}
+          onClick={() => setSelectedStatuses([])}
+        >
+          All
+        </Button>
+        {BOARD_COLUMNS.map((col) => {
+          const active = selectedStatuses.includes(col.status);
+          return (
+            <Button
+              key={col.status}
+              size="xs"
+              h="24px"
+              px="8px"
+              variant="ghost"
+              bg={active ? col.pillBg : 'transparent'}
+              color={active ? col.pillColor : 'fg.secondary'}
+              border="1px solid"
+              borderColor={active ? col.pillBorder : 'border.subtle'}
+              _hover={{ bg: active ? col.pillBg : 'bg.surface.hover' }}
+              onClick={() => toggleStatusFilter(col.status)}
+            >
+              <StatusIcon status={col.status} size={12} />
+              {col.label}
+            </Button>
+          );
+        })}
       </Flex>
 
       {/* Main Content: Full-Height Kanban Board or Dense List */}
@@ -692,13 +839,18 @@ export function ProjectTasksView({
                   borderColor={isOver ? 'accent.solid' : 'transparent'}
                   transition="background-color 120ms, border-color 120ms"
                   onDragOver={(e) => {
+                    if (!canWrite) return;
                     e.preventDefault();
                     setDropColumn(col.status);
                   }}
                   onDragLeave={() => {
+                    if (!canWrite) return;
                     if (dropColumn === col.status) setDropColumn(null);
                   }}
-                  onDrop={() => void handleDropOnColumn(col.status)}
+                  onDrop={() => {
+                    if (!canWrite) return;
+                    void handleDropOnColumn(col.status);
+                  }}
                 >
                   {/* Tinted Status Pill Column Header */}
                   <Flex h="36px" px="4px" mb="8px" align="center" justify="space-between">
@@ -728,7 +880,7 @@ export function ProjectTasksView({
                       </Text>
                     </HStack>
 
-                    {col.creatable ? (
+                    {canWrite && col.creatable ? (
                       <Button
                         size="xs"
                         variant="ghost"
@@ -771,8 +923,10 @@ export function ProjectTasksView({
                       return (
                         <Box
                           key={task.id}
-                          draggable
-                          onDragStart={() => setDragTaskId(task.id)}
+                          draggable={canWrite}
+                          onDragStart={() => {
+                            if (canWrite) setDragTaskId(task.id);
+                          }}
                           onDragEnd={() => {
                             setDragTaskId(null);
                             setDropColumn(null);
@@ -971,7 +1125,7 @@ export function ProjectTasksView({
                     })}
 
                     {/* Inline Quick-Add Card or Quiet "+ Add task" Trigger */}
-                    {col.creatable ? (
+                    {canWrite && col.creatable ? (
                       isInlineAdding ? (
                         <Box
                           p="10px"
