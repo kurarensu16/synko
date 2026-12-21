@@ -195,11 +195,11 @@ export function ProjectMembersCard({ organizationId, projectId }: ProjectMembers
             borderColor="border.subtle"
           >
             <Box minW="0">
-              <HStack gap="6px">
+              <HStack gap="6px" wrap="wrap">
                 <Text fontSize="12.5px" fontWeight="500" truncate>
                   {m.displayName}
                 </Text>
-                {m.isWorkspaceOwner ? (
+                {m.accessScope === 'workspace_owner' ? (
                   <Text
                     fontFamily="mono"
                     fontSize="10px"
@@ -210,10 +210,41 @@ export function ProjectMembersCard({ organizationId, projectId }: ProjectMembers
                     bg="bg.input"
                     border="1px solid"
                     borderColor="border.subtle"
+                    title="Owns this workspace and automatically sees all projects"
                   >
                     WORKSPACE OWNER
                   </Text>
-                ) : null}
+                ) : m.accessScope === 'project_guest' ? (
+                  <Text
+                    fontFamily="mono"
+                    fontSize="10px"
+                    color="agent.tint"
+                    px="5px"
+                    py="1px"
+                    borderRadius="xs"
+                    bg="agent.subtle"
+                    border="1px solid"
+                    borderColor="agent.border"
+                    title="Invited only to specific project(s); other private projects stay hidden"
+                  >
+                    PROJECT ONLY
+                  </Text>
+                ) : (
+                  <Text
+                    fontFamily="mono"
+                    fontSize="10px"
+                    color="accent.solid"
+                    px="5px"
+                    py="1px"
+                    borderRadius="xs"
+                    bg="accent.subtle"
+                    border="1px solid"
+                    borderColor="accent.border"
+                    title="Core workspace team member"
+                  >
+                    WORKSPACE TEAM
+                  </Text>
+                )}
               </HStack>
               <Text fontSize="11.5px" color="fg.muted" truncate>
                 {m.email}

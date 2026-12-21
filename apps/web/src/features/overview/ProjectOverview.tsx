@@ -21,7 +21,6 @@ import { ActorBadge } from '../../components/ActorBadge';
 import { AgentPlaybooksBar } from '../../components/AgentPlaybooksBar';
 import { MemberPresenceStrip } from '../../components/MemberPresenceStrip';
 import { ProjectLifecyclePanels } from './ProjectLifecyclePanels';
-import { ProjectMembersCard } from './ProjectMembersCard';
 import { PriorityIcon } from '../../components/icons/PriorityIcon';
 import { StatusIcon } from '../../components/icons/StatusIcon';
 import {
@@ -1205,10 +1204,6 @@ export function ProjectOverview({
           projectKey={brief.project.key}
           projectName={brief.project.name}
         />
-      </Box>
-
-      <Box mt="14px">
-        <ProjectMembersCard organizationId={organizationId} projectId={projectId} />
       </Box>
     </Box>
   );

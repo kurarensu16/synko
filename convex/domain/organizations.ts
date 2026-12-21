@@ -358,19 +358,63 @@ export async function updateOrganizationDomain(
 
 export async function listMembersDomain(ctx: QueryCtx, serviceCtx: ServiceContext) {
   assertPermission(serviceCtx, { minRole: 'viewer' });
-  const memberships = await ctx.db
-    .query('organizationMembers')
-    .withIndex('by_org', (q) => q.eq('organizationId', serviceCtx.organizationId))
-    .collect();
+  const [memberships, orgProjects] = await Promise.all([
+    ctx.db
+      .query('organizationMembers')
+      .withIndex('by_org', (q) => q.eq('organizationId', serviceCtx.organizationId))
+      .collect(),
+    ctx.db
+      .query('projects')
+      .withIndex('by_org_status', (q) => q.eq('organizationId', serviceCtx.organizationId))
+      .collect(),
+  ]);
+
+  const projectById = new Map(orgProjects.map((p) => [p._id, p]));
+  const callerAllowedSet =
+    serviceCtx.allowedProjectIds !== undefined && serviceCtx.allowedProjectIds !== null
+      ? new Set(serviceCtx.allowedProjectIds)
+      : null;
 
   return await Promise.all(
     memberships.map(async (m) => {
-      const profile = await ctx.db.get(m.profileId);
+      const [profile, pmRows] = await Promise.all([
+        ctx.db.get(m.profileId),
+        ctx.db
+          .query('projectMembers')
+          .withIndex('by_org_user', (q) =>
+            q.eq('organizationId', serviceCtx.organizationId).eq('userId', m.userId),
+          )
+          .collect(),
+      ]);
+
+      const visibleProjects = pmRows
+        .map((pm) => {
+          const proj = projectById.get(pm.projectId);
+          if (!proj) return null;
+          if (callerAllowedSet && !callerAllowedSet.has(proj._id)) return null;
+          return {
+            projectId: proj._id,
+            key: proj.key,
+            name: proj.name,
+            role: pm.role,
+          };
+        })
+        .filter((x): x is NonNullable<typeof x> => x !== null);
+
+      const accessScope: 'workspace_owner' | 'workspace_team' | 'project_guest' =
+        m.role === 'owner'
+          ? 'workspace_owner'
+          : m.role === 'viewer' && pmRows.length > 0
+            ? 'project_guest'
+            : 'workspace_team';
+
       return {
         membershipId: m._id,
         userId: m.userId,
         profileId: m.profileId,
         role: m.role,
+        accessScope,
+        projects: visibleProjects,
         joinedAt: m.joinedAt,
         email: profile?.email ?? '',
         displayName: profile?.displayName ?? 'Unknown',
@@ -453,6 +497,16 @@ export async function removeMemberDomain(
     if (allMembers.filter((m) => m.role === 'owner').length <= 1) {
       throw appError('CONFLICT', 'Cannot remove the last workspace owner.');
     }
+  }
+
+  const pmRows = await ctx.db
+    .query('projectMembers')
+    .withIndex('by_org_user', (q) =>
+      q.eq('organizationId', serviceCtx.organizationId).eq('userId', input.targetUserId),
+    )
+    .collect();
+  for (const pm of pmRows) {
+    await ctx.db.delete(pm._id);
   }
 
   await ctx.db.delete(target._id);

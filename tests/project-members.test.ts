@@ -4,6 +4,7 @@ import {
   createInviteDomain,
   previewInviteForUserDomain,
 } from '../convex/domain/invites';
+import { listMembersDomain } from '../convex/domain/organizations';
 import {
   addProjectMemberDomain,
   listProjectMembersDomain,
@@ -101,6 +102,14 @@ describe('Per-Project Membership, Private-by-Default Visibility & Project-Scoped
         )
         .unique();
       expect(classmateOrgMember?.role).toBe('viewer');
+
+      // Workspace member list clearly distinguishes Workspace Team vs Project-Only Collaborators
+      const workspaceMembers = await listMembersDomain(ctx, ownerCtx);
+      const classmateEntry = workspaceMembers.find((m) => m.userId === classmateUserId);
+      const ownerEntry = workspaceMembers.find((m) => m.userId === orgA.ownerUserId);
+      expect(ownerEntry?.accessScope).toBe('workspace_owner');
+      expect(classmateEntry?.accessScope).toBe('project_guest');
+      expect(classmateEntry?.projects.map((p) => `${p.key}:${p.role}`)).toEqual(['SCHL:member']);
 
       // Build Classmate's live resolved Web ServiceContext
       const access = await resolveUserProjectAccess(ctx, orgA.id, classmateUserId, 'viewer');
