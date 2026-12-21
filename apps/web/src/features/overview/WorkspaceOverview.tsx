@@ -7,18 +7,17 @@ import {
   Plus,
   Tray,
 } from '@phosphor-icons/react';
-import { useMutation, useQuery } from 'convex/react';
-import { useMemo, useState, type FormEvent } from 'react';
-import type { ProjectTemplate, ProjectVisibility } from '@synko/shared';
+import { useQuery } from 'convex/react';
+import { useMemo, useState } from 'react';
 import { api } from '@convex/_generated/api';
 import type { Id } from '@convex/_generated/dataModel';
 import { ActorBadge } from '../../components/ActorBadge';
 import { MemberPresenceStrip } from '../../components/MemberPresenceStrip';
 import {
   formatActivitySummary,
-  formatConvexError,
   formatRelativeTime,
 } from '../../lib/format';
+import { CreateProjectModal } from './CreateProjectModal';
 
 interface WorkspaceOverviewProps {
   organizationId: Id<'organizations'>;
@@ -84,16 +83,8 @@ export function WorkspaceOverview({
   const projects = useQuery(api.api.projects.list, { organizationId });
   const myTasks = useQuery(api.api.tasks.listMine, { organizationId });
   const activity = useQuery(api.api.activity.listWorkspace, { organizationId, limit: 10 });
-  const createProject = useMutation(api.api.projects.create);
 
   const [creating, setCreating] = useState(false);
-  const [name, setName] = useState('');
-  const [key, setKey] = useState('');
-  const [description, setDescription] = useState('');
-  const [template, setTemplate] = useState<ProjectTemplate>('blank');
-  const [visibility, setVisibility] = useState<ProjectVisibility>('private');
-  const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
 
   const [search, setSearch] = useState('');
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('active');
@@ -136,33 +127,6 @@ export function WorkspaceOverview({
 
   const lastActivityAt = activity?.[0]?.createdAt ?? null;
   const openMyTasksCount = myTasks?.length ?? 0;
-
-  const handleCreate = async (e: FormEvent) => {
-    e.preventDefault();
-    setError(null);
-    setSubmitting(true);
-    try {
-      const created = await createProject({
-        organizationId,
-        name: name.trim(),
-        ...(key.trim() ? { key: key.trim().toUpperCase() } : {}),
-        description: description.trim(),
-        visibility,
-        template,
-      });
-      setName('');
-      setKey('');
-      setDescription('');
-      setTemplate('blank');
-      setVisibility('private');
-      setCreating(false);
-      onSelectProject(created.id);
-    } catch (err) {
-      setError(formatConvexError(err, 'Failed to create project.'));
-    } finally {
-      setSubmitting(false);
-    }
-  };
 
   return (
     <Box
@@ -218,7 +182,7 @@ export function WorkspaceOverview({
               bg="accent.solid"
               color="#FFFFFF"
               _hover={{ bg: 'accent.hover' }}
-              onClick={() => setCreating((v) => !v)}
+              onClick={() => setCreating(true)}
             >
               <Plus size={14} />
               New Project
@@ -227,141 +191,16 @@ export function WorkspaceOverview({
         </HStack>
       </Flex>
 
-      {/* Inline Create Project Form */}
-      {creating ? (
-        <Box
-          mb="20px"
-          p="16px"
-          bg="bg.surface"
-          border="1px solid"
-          borderColor="border.default"
-          borderRadius="md"
-        >
-          <form onSubmit={handleCreate}>
-            <Text fontSize="13px" fontWeight="600" mb="12px">
-              Create Project
-            </Text>
-            <Flex gap="10px" wrap="wrap" mb="10px">
-              <Box flex="2" minW="200px">
-                <Text fontSize="11.5px" color="fg.secondary" mb="4px">
-                  Name
-                </Text>
-                <Input
-                  placeholder="Synko Core"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  required
-                />
-              </Box>
-              <Box w="120px">
-                <Text fontSize="11.5px" color="fg.secondary" mb="4px">
-                  Key (optional)
-                </Text>
-                <Input
-                  fontFamily="mono"
-                  placeholder="PO"
-                  value={key}
-                  onChange={(e) => setKey(e.target.value.toUpperCase())}
-                />
-              </Box>
-            </Flex>
-            <Box mb="12px">
-              <Text fontSize="11.5px" color="fg.secondary" mb="4px">
-                Description
-              </Text>
-              <Input
-                placeholder="Short technical scope for humans and MCP agents"
-                value={description}
-                onChange={(e) => setDescription(e.target.value)}
-              />
-            </Box>
-            <Flex gap="16px" wrap="wrap" mb="14px">
-              <Box>
-                <Text fontSize="11.5px" color="fg.secondary" mb="5px">
-                  Kickoff Template
-                </Text>
-                <HStack gap="6px" wrap="wrap">
-                  {(
-                    [
-                      { id: 'blank', label: 'Blank' },
-                      { id: 'software_feature', label: 'Software Feature' },
-                      { id: 'school_group', label: 'School / Group Project' },
-                    ] as const
-                  ).map((opt) => (
-                    <Button
-                      key={opt.id}
-                      type="button"
-                      size="xs"
-                      h="26px"
-                      variant="ghost"
-                      bg={template === opt.id ? 'accent.subtle' : 'bg.input'}
-                      border="1px solid"
-                      borderColor={template === opt.id ? 'accent.border' : 'border.subtle'}
-                      color={template === opt.id ? 'accent.solid' : 'fg.secondary'}
-                      onClick={() => setTemplate(opt.id)}
-                    >
-                      {opt.label}
-                    </Button>
-                  ))}
-                </HStack>
-              </Box>
-              <Box>
-                <Text fontSize="11.5px" color="fg.secondary" mb="5px">
-                  Visibility
-                </Text>
-                <HStack gap="6px">
-                  {(
-                    [
-                      { id: 'private', label: 'Private (members only)' },
-                      { id: 'workspace', label: 'Workspace' },
-                    ] as const
-                  ).map((opt) => (
-                    <Button
-                      key={opt.id}
-                      type="button"
-                      size="xs"
-                      h="26px"
-                      variant="ghost"
-                      bg={visibility === opt.id ? 'bg.surface.active' : 'bg.input'}
-                      border="1px solid"
-                      borderColor={visibility === opt.id ? 'border.default' : 'border.subtle'}
-                      color={visibility === opt.id ? 'fg.default' : 'fg.secondary'}
-                      onClick={() => setVisibility(opt.id)}
-                    >
-                      {opt.label}
-                    </Button>
-                  ))}
-                </HStack>
-              </Box>
-            </Flex>
-            {error ? (
-              <Text fontSize="12px" color="priority.urgent" mb="10px">
-                {error}
-              </Text>
-            ) : null}
-            <HStack gap="8px">
-              <Button
-                type="submit"
-                size="sm"
-                bg="accent.solid"
-                color="#FFFFFF"
-                _hover={{ bg: 'accent.hover' }}
-                disabled={submitting}
-              >
-                {submitting ? 'Creating…' : 'Create Project'}
-              </Button>
-              <Button
-                size="sm"
-                variant="ghost"
-                color="fg.secondary"
-                onClick={() => setCreating(false)}
-              >
-                Cancel
-              </Button>
-            </HStack>
-          </form>
-        </Box>
-      ) : null}
+      {/* Create Project Modal */}
+      <CreateProjectModal
+        open={creating}
+        organizationId={organizationId}
+        onClose={() => setCreating(false)}
+        onCreated={(projectId) => {
+          setCreating(false);
+          onSelectProject(projectId);
+        }}
+      />
 
       {/* Filter + Search Bar */}
       <Flex

@@ -42,9 +42,9 @@ const BOARD_COLUMNS: Array<{
     status: 'backlog',
     label: 'Backlog',
     creatable: true,
-    pillBg: 'bg.surface',
-    pillBorder: 'border.subtle',
-    pillColor: 'fg.secondary',
+    pillBg: 'bg.surface.active',
+    pillBorder: 'border.strong',
+    pillColor: 'fg.default',
   },
   {
     status: 'todo',
@@ -229,7 +229,7 @@ export function ProjectTasksView({
   };
 
   const activeFilterCount =
-    (selectedStatuses.length > 0 ? 1 : 0) +
+    selectedStatuses.length +
     (mineOnly ? 1 : 0) +
     (overdueOnly ? 1 : 0) +
     (unassignedOnly ? 1 : 0) +
@@ -454,10 +454,12 @@ export function ProjectTasksView({
                             size="xs"
                             h="24px"
                             px="7px"
+                            fontWeight={active ? '600' : '500'}
                             bg={active ? col.pillBg : 'bg.input'}
                             color={active ? col.pillColor : 'fg.secondary'}
                             border="1px solid"
                             borderColor={active ? col.pillBorder : 'border.subtle'}
+                            _hover={{ bg: active ? col.pillBg : 'bg.surface.hover' }}
                             onClick={() => toggleStatusFilter(col.status)}
                           >
                             <StatusIcon status={col.status} size={11} />
@@ -774,10 +776,11 @@ export function ProjectTasksView({
           h="24px"
           px="8px"
           variant="ghost"
+          fontWeight={selectedStatuses.length === 0 ? '600' : '500'}
           bg={selectedStatuses.length === 0 ? 'bg.surface.active' : 'transparent'}
           color={selectedStatuses.length === 0 ? 'fg.default' : 'fg.secondary'}
           border="1px solid"
-          borderColor={selectedStatuses.length === 0 ? 'border.default' : 'border.subtle'}
+          borderColor={selectedStatuses.length === 0 ? 'border.strong' : 'border.subtle'}
           onClick={() => setSelectedStatuses([])}
         >
           All
@@ -791,6 +794,7 @@ export function ProjectTasksView({
               h="24px"
               px="8px"
               variant="ghost"
+              fontWeight={active ? '600' : '500'}
               bg={active ? col.pillBg : 'transparent'}
               color={active ? col.pillColor : 'fg.secondary'}
               border="1px solid"
