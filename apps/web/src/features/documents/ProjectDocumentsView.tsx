@@ -1,4 +1,4 @@
-import { Box, Button, Flex, HStack, Input, Text, Textarea, VStack } from '@chakra-ui/react';
+import { Box, Button, chakra, Flex, HStack, Input, Text, Textarea, VStack } from '@chakra-ui/react';
 import { api } from '@convex/_generated/api';
 import type { Id } from '@convex/_generated/dataModel';
 import {
@@ -7,23 +7,35 @@ import {
   Check,
   CheckSquare,
   ClockCounterClockwise,
+  Code,
   Copy,
+  CopySimple,
   DownloadSimple,
   FileText,
   Link,
   LinkBreak,
   MagnifyingGlass,
+  PencilSimple,
   Plus,
+  Quotes,
   ShieldCheck,
+  SidebarSimple,
+  Table,
+  TextB,
+  TextHOne,
+  TextHTwo,
+  TextItalic,
   Trash,
   UploadSimple,
   X,
 } from '@phosphor-icons/react';
 import type { DocumentApprovalStatus, DocumentType } from '@synko/shared';
-import { useMutation, useQuery } from 'convex/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMutation } from 'convex/react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ActorBadge } from '../../components/ActorBadge';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { MarkdownRenderer, extractHeadings } from '../../components/MarkdownRenderer';
+import { useToast } from '../../components/ToastProvider';
 import { StatusIcon } from '../../components/icons/StatusIcon';
 import {
   computeLineDiff,
@@ -31,12 +43,17 @@ import {
   formatRelativeTime,
   nativeSelectStyle,
 } from '../../lib/format';
+import { useCachedQuery } from '../../lib/queryCache';
 import { ImportTasksModal } from '../tasks/ImportTasksModal';
 import {
   DOC_TEMPLATES,
   DOC_TYPE_META,
   extractChecklistMarkdown,
+  extractTitleFromMarkdown,
+  getDocumentReadingStats,
+  getMarkdownChecklistStats,
   inferDocFromMarkdownFile,
+  toggleMarkdownCheckbox,
 } from './docTemplates';
 
 interface ProjectDocumentsViewProps {
@@ -80,9 +97,25 @@ export function ProjectDocumentsView({
   initialDocId,
   onOpenTask,
 }: ProjectDocumentsViewProps) {
+  const toast = useToast();
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const titleInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+
+  const [pendingConfirm, setPendingConfirm] = useState<{
+    title: string;
+    description: string;
+    confirmLabel: string;
+    tone: 'danger' | 'primary';
+    onConfirm: () => Promise<void> | void;
+  } | null>(null);
+  const [confirmBusy, setConfirmBusy] = useState(false);
 
   const [search, setSearch] = useState('');
+  const [approvalFilter, setApprovalFilter] = useState<'all' | DocumentApprovalStatus>('all');
+  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [dragOverFiles, setDragOverFiles] = useState(false);
+
   const [selectedDocId, setSelectedDocId] = useState<Id<'documents'> | null>(
     initialDocId ?? null,
   );
@@ -96,9 +129,12 @@ export function ProjectDocumentsView({
   const [contentDraft, setContentDraft] = useState('');
   const [summaryDraft, setSummaryDraft] = useState('');
   const [editing, setEditing] = useState(false);
-  const [editorMode, setEditorMode] = useState<'write' | 'split' | 'preview'>('split');
+  const [editorMode, setEditorMode] = useState<'write' | 'split' | 'preview'>('write');
   const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [savedToast, setSavedToast] = useState(false);
   const [copiedMd, setCopiedMd] = useState(false);
+  const [togglingCheck, setTogglingCheck] = useState(false);
 
   // Task link input
   const [taskLinkInput, setTaskLinkInput] = useState('');
@@ -120,25 +156,31 @@ export function ProjectDocumentsView({
     }
   }, [initialDocId]);
 
-  const docs = useQuery(api.api.documents.list, {
+  const docs = useCachedQuery(api.api.documents.list, {
     organizationId,
     projectId,
     ...(search.trim() ? { query: search.trim() } : {}),
   });
 
-  const activeDocId = selectedDocId ?? docs?.[0]?.id ?? null;
+  const filteredDocs = useMemo(() => {
+    const list = docs ?? [];
+    if (approvalFilter === 'all') return list;
+    return list.filter((d) => (d.approvalStatus ?? 'draft') === approvalFilter);
+  }, [docs, approvalFilter]);
 
-  const activeDoc = useQuery(
+  const activeDocId = selectedDocId ?? filteredDocs[0]?.id ?? docs?.[0]?.id ?? null;
+
+  const activeDoc = useCachedQuery(
     api.api.documents.get,
     !creatingNew && activeDocId ? { organizationId, documentId: activeDocId } : 'skip',
   );
 
-  const versions = useQuery(
+  const versions = useCachedQuery(
     api.api.documents.listVersions,
     historyOpen && activeDocId ? { organizationId, documentId: activeDocId } : 'skip',
   );
 
-  const comparedVersion = useQuery(
+  const comparedVersion = useCachedQuery(
     api.api.documents.getVersion,
     historyOpen && activeDocId && compareVersionNum !== null
       ? { organizationId, documentId: activeDocId, versionNumber: compareVersionNum }
@@ -150,7 +192,7 @@ export function ProjectDocumentsView({
       ? compareVersionNum - 1
       : null;
 
-  const previousVersion = useQuery(
+  const previousVersion = useCachedQuery(
     api.api.documents.getVersion,
     historyOpen && activeDocId && prevVersionNum !== null
       ? { organizationId, documentId: activeDocId, versionNumber: prevVersionNum }
@@ -165,18 +207,30 @@ export function ProjectDocumentsView({
   const [approvalBusy, setApprovalBusy] = useState(false);
 
   useEffect(() => {
-    if (activeDoc && !creatingNew) {
+    if (activeDoc && !creatingNew && !editing) {
       setTitleDraft(activeDoc.title);
       setTypeDraft(activeDoc.documentType);
       setContentDraft(activeDoc.content);
       setSummaryDraft('');
+      setSaveError(null);
     }
-  }, [activeDoc?.id, activeDoc?.currentVersion, creatingNew]);
+  }, [activeDoc?.id, activeDoc?.currentVersion, creatingNew, editing]);
 
-  // Group docs by documentType cleanly
+  const isDirty = useMemo(() => {
+    if (!editing) return false;
+    if (creatingNew) return titleDraft.trim().length > 0 || contentDraft.trim().length > 0;
+    if (!activeDoc) return false;
+    return (
+      titleDraft !== activeDoc.title ||
+      typeDraft !== activeDoc.documentType ||
+      contentDraft !== activeDoc.content
+    );
+  }, [editing, creatingNew, activeDoc, titleDraft, typeDraft, contentDraft]);
+
+  // Group filtered docs by documentType cleanly
   const groupedDocs = useMemo(() => {
-    const groups = new Map<DocumentType, NonNullable<typeof docs>>();
-    for (const doc of docs ?? []) {
+    const groups = new Map<DocumentType, typeof filteredDocs>();
+    for (const doc of filteredDocs) {
       const arr = groups.get(doc.documentType) ?? [];
       arr.push(doc);
       groups.set(doc.documentType, arr);
@@ -184,13 +238,22 @@ export function ProjectDocumentsView({
     return Array.from(groups.entries()).sort(
       (a, b) => DOC_TYPE_META[a[0]].order - DOC_TYPE_META[b[0]].order,
     );
-  }, [docs]);
+  }, [filteredDocs]);
 
   const headings = useMemo(() => {
     if (!activeDoc || editing || creatingNew) return [];
     return extractHeadings(activeDoc.content);
   }, [activeDoc, editing, creatingNew]);
 
+  const activeContentForStats = editing ? contentDraft : (activeDoc?.content ?? '');
+  const readingStats = useMemo(
+    () => getDocumentReadingStats(activeContentForStats),
+    [activeContentForStats],
+  );
+  const checklistStats = useMemo(
+    () => getMarkdownChecklistStats(activeContentForStats),
+    [activeContentForStats],
+  );
   const checklistInfo = useMemo(() => {
     if (!activeDoc || creatingNew) return { checklistCount: 0, markdown: '' };
     return extractChecklistMarkdown(activeDoc.content);
@@ -227,20 +290,204 @@ export function ProjectDocumentsView({
     return { lines, added, removed, label };
   }, [comparedVersion, previousVersion, activeDoc, diffMode]);
 
+  // Persist unsaved document draft in sessionStorage (cleared on save/cancel/tab close)
+  const draftStorageKey = `synko.docDraft:${projectId}:${creatingNew ? 'new' : (activeDocId ?? 'none')}`;
+
+  useEffect(() => {
+    if (!editing) return;
+    try {
+      window.sessionStorage.setItem(
+        draftStorageKey,
+        JSON.stringify({ titleDraft, typeDraft, contentDraft, summaryDraft }),
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [editing, draftStorageKey, titleDraft, typeDraft, contentDraft, summaryDraft]);
+
+  const clearDraftStorage = useCallback(() => {
+    try {
+      window.sessionStorage.removeItem(draftStorageKey);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [draftStorageKey]);
+
+  const runWithDiscardGuard = (action: () => void) => {
+    if (!isDirty) {
+      action();
+      return;
+    }
+    setPendingConfirm({
+      title: 'Discard unsaved changes?',
+      description: 'Your edits to this document have not been saved yet.',
+      confirmLabel: 'Discard',
+      tone: 'danger',
+      onConfirm: () => {
+        clearDraftStorage();
+        action();
+      },
+    });
+  };
+
   const startNewDoc = (opts?: {
     title?: string;
     documentType?: DocumentType;
     content?: string;
     summary?: string;
   }) => {
-    setTemplateMenuOpen(false);
-    setCreatingNew(true);
-    setEditing(true);
-    setEditorMode('split');
-    setTitleDraft(opts?.title ?? '');
-    setTypeDraft(opts?.documentType ?? 'technical_spec');
-    setContentDraft(opts?.content ?? '# Overview\n\n');
-    setSummaryDraft(opts?.summary ?? 'Initial version');
+    runWithDiscardGuard(() => {
+      setTemplateMenuOpen(false);
+      setCreatingNew(true);
+      setEditing(true);
+      setEditorMode('write');
+      setTitleDraft(opts?.title ?? '');
+      setTypeDraft(opts?.documentType ?? 'technical_spec');
+      setContentDraft(opts?.content ?? '');
+      setSummaryDraft(opts?.summary ?? '');
+      setSaveError(null);
+      setTimeout(() => titleInputRef.current?.focus(), 20);
+    });
+  };
+
+  const handleContentChange = (nextContent: string) => {
+    setContentDraft(nextContent);
+    if (saveError) setSaveError(null);
+    // Auto-extract title from pasted/typed Markdown # Heading when title is still blank
+    if (!titleDraft.trim() && nextContent.trim().length > 0) {
+      const inferred = extractTitleFromMarkdown(nextContent);
+      if (inferred) {
+        setTitleDraft(inferred);
+      }
+    }
+  };
+
+  const handleSave = useCallback(async () => {
+    if (saving) return;
+    let resolvedTitle = titleDraft.trim();
+    if (!resolvedTitle && contentDraft.trim()) {
+      resolvedTitle = extractTitleFromMarkdown(contentDraft);
+      if (resolvedTitle) setTitleDraft(resolvedTitle);
+    }
+    if (!resolvedTitle) {
+      setSaveError('Add a document title before saving.');
+      titleInputRef.current?.focus();
+      return;
+    }
+
+    setSaveError(null);
+    setSaving(true);
+    try {
+      const res = await upsertDoc({
+        organizationId,
+        projectId,
+        ...(!creatingNew && activeDocId ? { documentId: activeDocId } : {}),
+        title: resolvedTitle,
+        content: contentDraft,
+        documentType: typeDraft,
+        changeSummary:
+          summaryDraft.trim() || (creatingNew ? 'Initial version' : 'Updated document'),
+      });
+      setSelectedDocId(res.document.id);
+      setCreatingNew(false);
+      setEditing(false);
+      setSummaryDraft('');
+      clearDraftStorage();
+      setSavedToast(true);
+      setTimeout(() => setSavedToast(false), 1800);
+    } catch (err) {
+      const msg = formatConvexError(err, 'Failed to save document.');
+      setSaveError(msg);
+      toast.error('Save failed', msg);
+    } finally {
+      setSaving(false);
+    }
+  }, [
+    saving,
+    titleDraft,
+    contentDraft,
+    upsertDoc,
+    organizationId,
+    projectId,
+    creatingNew,
+    activeDocId,
+    typeDraft,
+    summaryDraft,
+    clearDraftStorage,
+    toast,
+  ]);
+
+  // Ctrl/Cmd + S shortcut while editing
+  useEffect(() => {
+    if (!editing) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 's') {
+        e.preventDefault();
+        void handleSave();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [editing, handleSave]);
+
+  const insertFormatting = (prefix: string, suffix = '', placeholder = '') => {
+    const el = textareaRef.current;
+    if (!el) {
+      handleContentChange(`${contentDraft}${prefix}${placeholder}${suffix}`);
+      return;
+    }
+    const start = el.selectionStart ?? contentDraft.length;
+    const end = el.selectionEnd ?? contentDraft.length;
+    const selected = contentDraft.slice(start, end) || placeholder;
+    const next = `${contentDraft.slice(0, start)}${prefix}${selected}${suffix}${contentDraft.slice(end)}`;
+    handleContentChange(next);
+    setTimeout(() => {
+      el.focus();
+      const cursorStart = start + prefix.length;
+      el.setSelectionRange(cursorStart, cursorStart + selected.length);
+    }, 0);
+  };
+
+  const handleToggleReadCheckbox = async (checkboxIndex: number) => {
+    if (!activeDoc || !canWrite || togglingCheck) return;
+    const nextContent = toggleMarkdownCheckbox(activeDoc.content, checkboxIndex);
+    if (nextContent === activeDoc.content) return;
+    setTogglingCheck(true);
+    try {
+      await upsertDoc({
+        organizationId,
+        projectId,
+        documentId: activeDoc.id,
+        title: activeDoc.title,
+        content: nextContent,
+        documentType: activeDoc.documentType,
+        changeSummary: 'Toggled checklist item',
+      });
+    } catch (err) {
+      toast.error('Could not update checklist', formatConvexError(err, 'Save failed.'));
+    } finally {
+      setTogglingCheck(false);
+    }
+  };
+
+  const handleDuplicateDoc = async () => {
+    if (!activeDoc || !canWrite) return;
+    try {
+      const res = await upsertDoc({
+        organizationId,
+        projectId,
+        title: `${activeDoc.title} (Copy)`,
+        content: activeDoc.content,
+        documentType: activeDoc.documentType,
+        changeSummary: `Duplicated from ${activeDoc.title}`,
+      });
+      setSelectedDocId(res.document.id);
+      setCreatingNew(false);
+      setEditing(false);
+      toast.success('Document duplicated');
+    } catch (err) {
+      toast.error('Duplicate failed', formatConvexError(err, 'Could not duplicate document.'));
+    }
   };
 
   const handleUploadMarkdownFiles = async (files: FileList | File[]) => {
@@ -280,28 +527,6 @@ export function ProjectDocumentsView({
     URL.revokeObjectURL(url);
   };
 
-  const handleSave = async () => {
-    if (!titleDraft.trim()) return;
-    setSaving(true);
-    try {
-      const res = await upsertDoc({
-        organizationId,
-        projectId,
-        ...(!creatingNew && activeDocId ? { documentId: activeDocId } : {}),
-        title: titleDraft.trim(),
-        content: contentDraft,
-        documentType: typeDraft,
-        changeSummary: summaryDraft.trim() || (creatingNew ? 'Initial version' : 'Updated spec'),
-      });
-      setSelectedDocId(res.document.id);
-      setCreatingNew(false);
-      setEditing(false);
-      setSummaryDraft('');
-    } finally {
-      setSaving(false);
-    }
-  };
-
   return (
     <Flex
       flex="1"
@@ -311,304 +536,411 @@ export function ProjectDocumentsView({
         if (templateMenuOpen) setTemplateMenuOpen(false);
       }}
     >
-      {/* Left 272px Grouped Document Tree + .md Dropzone */}
-      <VStack
-        w="272px"
-        minW="272px"
-        bg="bg.sidebar"
-        borderRight="1px solid"
-        borderColor="border.subtle"
-        align="stretch"
-        gap="0"
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => {
-          e.preventDefault();
-          if (e.dataTransfer.files?.length) {
-            void handleUploadMarkdownFiles(e.dataTransfer.files);
+      {/* Hidden .md Upload Input (always mounted even when sidebar collapsed) */}
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".md,.markdown,.txt"
+        multiple
+        style={{ display: 'none' }}
+        onChange={(e) => {
+          if (e.target.files?.length) {
+            void handleUploadMarkdownFiles(e.target.files);
           }
+          e.target.value = '';
         }}
-      >
-        <Flex
-          p="10px"
-          gap="6px"
-          borderBottom="1px solid"
-          borderColor="border.subtle"
-          align="center"
+      />
+
+      {/* Collapsible Left 264px Grouped Document Tree + Visible .md Dropzone */}
+      {sidebarOpen ? (
+        <VStack
+          w="264px"
+          minW="264px"
+          bg={dragOverFiles ? 'accent.subtle' : 'bg.sidebar'}
+          borderRight="1px solid"
+          borderColor={dragOverFiles ? 'accent.solid' : 'border.subtle'}
+          align="stretch"
+          gap="0"
+          position="relative"
+          transition="background-color 120ms, border-color 120ms"
+          onDragOver={(e) => {
+            e.preventDefault();
+            if (!dragOverFiles) setDragOverFiles(true);
+          }}
+          onDragLeave={() => setDragOverFiles(false)}
+          onDrop={(e) => {
+            e.preventDefault();
+            setDragOverFiles(false);
+            if (e.dataTransfer.files?.length) {
+              void handleUploadMarkdownFiles(e.dataTransfer.files);
+            }
+          }}
         >
-          <HStack
-            flex="1"
-            px="8px"
-            h="30px"
-            bg="bg.input"
-            border="1px solid"
-            borderColor="border.default"
-            borderRadius="md"
+          {/* Top Search + Upload + New Doc */}
+          <Flex
+            p="10px"
             gap="6px"
+            borderBottom="1px solid"
+            borderColor="border.subtle"
+            align="center"
           >
-            <MagnifyingGlass size={13} color="#71747F" />
-            <Input
-              variant="subtle"
-              bg="transparent"
-              border="none"
-              px="0"
-              h="26px"
-              fontSize="12.5px"
-              placeholder="Search docs…"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              _focusVisible={{ outline: 'none' }}
-            />
-          </HStack>
-
-          <input
-            ref={fileInputRef}
-            type="file"
-            accept=".md,.markdown,.txt"
-            multiple
-            style={{ display: 'none' }}
-            onChange={(e) => {
-              if (e.target.files?.length) {
-                void handleUploadMarkdownFiles(e.target.files);
-              }
-              e.target.value = '';
-            }}
-          />
-
-          <Button
-            size="xs"
-            variant="outline"
-            px="7px"
-            title="Upload .md file(s)"
-            onClick={() => fileInputRef.current?.click()}
-          >
-            <UploadSimple size={14} />
-          </Button>
-
-          {/* + New Doc / Template Picker */}
-          <Box position="relative" onClick={(e) => e.stopPropagation()}>
-            <Button
-              size="xs"
-              bg="accent.solid"
-              color="#FFFFFF"
-              _hover={{ bg: 'accent.hover' }}
-              px="7px"
-              title="New document or template"
-              onClick={() => setTemplateMenuOpen((v) => !v)}
+            <HStack
+              flex="1"
+              px="8px"
+              h="30px"
+              bg="bg.input"
+              border="1px solid"
+              borderColor="border.default"
+              borderRadius="md"
+              gap="6px"
             >
-              <Plus size={14} />
-            </Button>
+              <MagnifyingGlass size={13} color="var(--chakra-colors-fg-muted)" />
+              <Input
+                variant="subtle"
+                bg="transparent"
+                border="none"
+                px="0"
+                h="26px"
+                fontSize="12.5px"
+                placeholder="Search docs…"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                _focusVisible={{ outline: 'none' }}
+              />
+            </HStack>
 
-            {templateMenuOpen ? (
-              <Box
-                position="absolute"
-                top="36px"
-                right="0"
-                w="230px"
-                bg="bg.surface"
-                border="1px solid"
-                borderColor="border.default"
-                borderRadius="md"
-                boxShadow="popover"
-                p="6px"
-                zIndex="60"
-              >
-                <Flex
-                  px="8px"
-                  h="32px"
-                  align="center"
-                  gap="8px"
-                  borderRadius="sm"
-                  cursor="pointer"
-                  _hover={{ bg: 'bg.surface.hover' }}
-                  onClick={() => startNewDoc()}
+            {canWrite ? (
+              <>
+                <Button
+                  size="xs"
+                  variant="outline"
+                  px="7px"
+                  title="Upload .md file(s)"
+                  onClick={() => fileInputRef.current?.click()}
                 >
-                  <FileText size={14} />
-                  <Text fontSize="13px" fontWeight="500">
-                    Blank Document
-                  </Text>
-                </Flex>
+                  <UploadSimple size={14} />
+                </Button>
 
-                <Text
-                  px="8px"
-                  pt="8px"
-                  pb="4px"
-                  mt="4px"
-                  borderTop="1px solid"
-                  borderColor="border.subtle"
-                  fontFamily="mono"
-                  fontSize="10.5px"
-                  color="fg.muted"
-                  textTransform="uppercase"
-                >
-                  Starter Templates
-                </Text>
-
-                {DOC_TEMPLATES.map((tpl) => (
-                  <Flex
-                    key={tpl.id}
-                    px="8px"
-                    h="30px"
-                    align="center"
-                    justify="space-between"
-                    borderRadius="sm"
-                    cursor="pointer"
-                    _hover={{ bg: 'bg.surface.hover' }}
-                    onClick={() =>
-                      startNewDoc({
-                        title: tpl.defaultTitle,
-                        documentType: tpl.documentType,
-                        content: tpl.content,
-                        summary: `Created from ${tpl.label} template`,
-                      })
-                    }
+                {/* + New Doc / Template Picker */}
+                <Box position="relative" onClick={(e) => e.stopPropagation()}>
+                  <Button
+                    size="xs"
+                    bg="accent.solid"
+                    color="#FFFFFF"
+                    _hover={{ bg: 'accent.hover' }}
+                    px="7px"
+                    title="New document or template"
+                    onClick={() => setTemplateMenuOpen((v) => !v)}
                   >
-                    <Text fontSize="12.5px">{tpl.label}</Text>
-                  </Flex>
-                ))}
-              </Box>
-            ) : null}
-          </Box>
-        </Flex>
+                    <Plus size={14} />
+                  </Button>
 
-        {/* Grouped Sidebar Tree */}
-        <VStack align="stretch" p="8px" gap="6px" flex="1" overflowY="auto">
-          {!docs || docs.length === 0 ? (
-            <Box p="10px">
-              <Text fontSize="12.5px" color="fg.muted" mb="8px">
-                No documents yet. Drop a{' '}
-                <Text as="span" fontFamily="mono" color="fg.default">
-                  .md
-                </Text>{' '}
-                file here, click{' '}
-                <Text as="span" fontFamily="mono" color="fg.default">
-                  +
-                </Text>{' '}
-                for a template, or let an MCP agent call{' '}
-                <Text as="span" fontFamily="mono" color="fg.default">
-                  upsert_document
-                </Text>
-                .
-              </Text>
-            </Box>
-          ) : (
-            groupedDocs.map(([docType, groupItems]) => {
-              const isCollapsed = Boolean(collapsedGroups[docType]);
-              return (
-                <Box key={docType}>
-                  <Flex
-                    px="6px"
-                    h="26px"
-                    align="center"
-                    justify="space-between"
-                    cursor="pointer"
-                    borderRadius="sm"
-                    _hover={{ bg: 'bg.surface.hover' }}
-                    onClick={() =>
-                      setCollapsedGroups((prev) => ({ ...prev, [docType]: !prev[docType] }))
-                    }
-                  >
-                    <HStack gap="5px">
-                      {isCollapsed ? (
-                        <CaretRight size={11} color="#71747F" />
-                      ) : (
-                        <CaretDown size={11} color="#71747F" />
-                      )}
-                      <Text
-                        fontSize="11px"
-                        fontWeight="600"
-                        letterSpacing="0.03em"
-                        textTransform="uppercase"
-                        color="fg.muted"
+                  {templateMenuOpen ? (
+                    <Box
+                      position="absolute"
+                      top="36px"
+                      right="0"
+                      w="240px"
+                      bg="bg.surface"
+                      border="1px solid"
+                      borderColor="border.default"
+                      borderRadius="md"
+                      boxShadow="popover"
+                      p="6px"
+                      zIndex="60"
+                    >
+                      <Flex
+                        px="8px"
+                        h="32px"
+                        align="center"
+                        gap="8px"
+                        borderRadius="sm"
+                        cursor="pointer"
+                        _hover={{ bg: 'bg.surface.hover' }}
+                        onClick={() => startNewDoc()}
                       >
-                        {DOC_TYPE_META[docType].label}
-                      </Text>
-                    </HStack>
-                    <Text fontFamily="mono" fontSize="11px" color="fg.muted">
-                      {groupItems.length}
-                    </Text>
-                  </Flex>
+                        <FileText size={14} />
+                        <Text fontSize="13px" fontWeight="500">
+                          Blank Document
+                        </Text>
+                      </Flex>
 
-                  {!isCollapsed ? (
-                    <VStack align="stretch" gap="2px" mt="2px">
-                      {groupItems.map((doc) => {
-                        const isSelected = !creatingNew && doc.id === activeDocId;
-                        return (
-                          <Flex
-                            key={doc.id}
-                            px="10px"
-                            h="32px"
-                            align="center"
-                            justify="space-between"
-                            gap="6px"
-                            borderRadius="sm"
-                            cursor="pointer"
-                            bg={isSelected ? 'bg.surface.active' : 'transparent'}
-                            color={isSelected ? 'fg.default' : 'fg.secondary'}
-                            _hover={{ bg: isSelected ? 'bg.surface.active' : 'bg.surface.hover', color: 'fg.default' }}
-                            onClick={() => {
-                              setCreatingNew(false);
-                              setEditing(false);
-                              setSelectedDocId(doc.id);
-                              setCompareVersionNum(null);
-                            }}
-                          >
-                            <HStack gap="7px" minW="0">
-                              <FileText size={14} />
-                              <Text fontSize="13px" fontWeight={isSelected ? '500' : '400'} truncate>
-                                {doc.title}
-                              </Text>
-                            </HStack>
-                            <HStack gap="5px" flexShrink={0}>
-                              {(doc.approvalStatus ?? 'draft') !== 'draft' ? (
-                                <Box
-                                  w="6px"
-                                  h="6px"
-                                  borderRadius="full"
-                                  bg={
-                                    doc.approvalStatus === 'approved' ? 'success.fg' : 'warning.fg'
-                                  }
-                                  title={APPROVAL_META[doc.approvalStatus ?? 'draft'].label}
-                                />
-                              ) : null}
-                              <Text fontFamily="mono" fontSize="11px" color="fg.muted">
-                                v{doc.currentVersion}
-                              </Text>
-                            </HStack>
-                          </Flex>
-                        );
-                      })}
-                    </VStack>
+                      <Text
+                        px="8px"
+                        pt="8px"
+                        pb="4px"
+                        mt="4px"
+                        borderTop="1px solid"
+                        borderColor="border.subtle"
+                        fontFamily="mono"
+                        fontSize="10.5px"
+                        color="fg.muted"
+                        textTransform="uppercase"
+                      >
+                        Starter Templates
+                      </Text>
+
+                      {DOC_TEMPLATES.map((tpl) => (
+                        <Flex
+                          key={tpl.id}
+                          px="8px"
+                          h="32px"
+                          align="center"
+                          justify="space-between"
+                          borderRadius="sm"
+                          cursor="pointer"
+                          _hover={{ bg: 'bg.surface.hover' }}
+                          onClick={() =>
+                            startNewDoc({
+                              title: tpl.defaultTitle,
+                              documentType: tpl.documentType,
+                              content: tpl.content,
+                              summary: `Created from ${tpl.label} template`,
+                            })
+                          }
+                        >
+                          <Text fontSize="12.5px" color="fg.default" truncate>
+                            {tpl.label}
+                          </Text>
+                        </Flex>
+                      ))}
+                    </Box>
                   ) : null}
                 </Box>
-              );
-            })
-          )}
-        </VStack>
-      </VStack>
+              </>
+            ) : null}
+          </Flex>
 
-      {/* Center: Reading / Split-Editing Canvas */}
-      <Flex flex="1" direction="column" overflow="hidden">
+          {/* Compact Approval Filter Pills */}
+          <HStack
+            px="10px"
+            py="7px"
+            gap="4px"
+            borderBottom="1px solid"
+            borderColor="border.subtle"
+            wrap="wrap"
+          >
+            {(
+              [
+                { id: 'all', label: 'All' },
+                { id: 'draft', label: 'Draft' },
+                { id: 'in_review', label: 'Review' },
+                { id: 'approved', label: 'Approved' },
+              ] as const
+            ).map((opt) => {
+              const active = approvalFilter === opt.id;
+              return (
+                <Button
+                  key={opt.id}
+                  size="xs"
+                  h="22px"
+                  px="7px"
+                  fontSize="11px"
+                  fontWeight={active ? '600' : '500'}
+                  variant="ghost"
+                  bg={active ? 'bg.surface.active' : 'transparent'}
+                  color={active ? 'fg.default' : 'fg.muted'}
+                  border="1px solid"
+                  borderColor={active ? 'border.strong' : 'transparent'}
+                  onClick={() => setApprovalFilter(opt.id)}
+                >
+                  {opt.label}
+                </Button>
+              );
+            })}
+          </HStack>
+
+          {/* Grouped Doc List */}
+          <VStack align="stretch" flex="1" overflowY="auto" p="8px" gap="10px">
+            {dragOverFiles ? (
+              <Flex
+                p="14px"
+                borderRadius="md"
+                border="1px dashed"
+                borderColor="accent.solid"
+                bg="bg.surface"
+                align="center"
+                justify="center"
+                gap="8px"
+              >
+                <UploadSimple size={15} color="var(--chakra-colors-accent-solid)" />
+                <Text fontSize="12px" fontWeight="600" color="accent.solid">
+                  Drop .md files to import
+                </Text>
+              </Flex>
+            ) : null}
+
+            {!docs ? (
+              <Text fontSize="12.5px" color="fg.muted" px="6px">
+                Loading documents…
+              </Text>
+            ) : groupedDocs.length === 0 ? (
+              <Box px="6px" py="10px">
+                <Text fontSize="12.5px" color="fg.muted" mb="6px">
+                  {docs.length === 0
+                    ? 'No documents yet. Click + or drop a .md file here.'
+                    : 'No documents match your filter.'}
+                </Text>
+              </Box>
+            ) : (
+              groupedDocs.map(([docType, groupItems]) => {
+                const isCollapsed = Boolean(collapsedGroups[docType]);
+                return (
+                  <Box key={docType}>
+                    <Flex
+                      px="6px"
+                      h="26px"
+                      align="center"
+                      justify="space-between"
+                      cursor="pointer"
+                      borderRadius="sm"
+                      _hover={{ bg: 'bg.surface.hover' }}
+                      onClick={() =>
+                        setCollapsedGroups((prev) => ({ ...prev, [docType]: !prev[docType] }))
+                      }
+                    >
+                      <HStack gap="5px">
+                        {isCollapsed ? (
+                          <CaretRight size={11} color="var(--chakra-colors-fg-muted)" />
+                        ) : (
+                          <CaretDown size={11} color="var(--chakra-colors-fg-muted)" />
+                        )}
+                        <Text
+                          fontSize="11px"
+                          fontWeight="600"
+                          letterSpacing="0.03em"
+                          textTransform="uppercase"
+                          color="fg.muted"
+                        >
+                          {DOC_TYPE_META[docType].label}
+                        </Text>
+                      </HStack>
+                      <Text fontFamily="mono" fontSize="11px" color="fg.muted">
+                        {groupItems.length}
+                      </Text>
+                    </Flex>
+
+                    {!isCollapsed ? (
+                      <VStack align="stretch" gap="2px" mt="2px">
+                        {groupItems.map((doc) => {
+                          const isSelected = !creatingNew && doc.id === activeDocId;
+                          return (
+                            <Flex
+                              key={doc.id}
+                              px="10px"
+                              h="32px"
+                              align="center"
+                              justify="space-between"
+                              gap="6px"
+                              borderRadius="sm"
+                              cursor="pointer"
+                              bg={isSelected ? 'bg.surface.active' : 'transparent'}
+                              color={isSelected ? 'fg.default' : 'fg.secondary'}
+                              _hover={{
+                                bg: isSelected ? 'bg.surface.active' : 'bg.surface.hover',
+                                color: 'fg.default',
+                              }}
+                              onClick={() => {
+                                runWithDiscardGuard(() => {
+                                  setCreatingNew(false);
+                                  setEditing(false);
+                                  setSelectedDocId(doc.id);
+                                  setCompareVersionNum(null);
+                                });
+                              }}
+                            >
+                              <HStack gap="7px" minW="0">
+                                <FileText size={14} />
+                                <Text
+                                  fontSize="13px"
+                                  fontWeight={isSelected ? '500' : '400'}
+                                  truncate
+                                >
+                                  {doc.title}
+                                </Text>
+                              </HStack>
+                              <HStack gap="5px" flexShrink={0}>
+                                {(doc.approvalStatus ?? 'draft') !== 'draft' ? (
+                                  <Box
+                                    w="6px"
+                                    h="6px"
+                                    borderRadius="full"
+                                    bg={
+                                      doc.approvalStatus === 'approved'
+                                        ? 'success.fg'
+                                        : 'warning.fg'
+                                    }
+                                    title={APPROVAL_META[doc.approvalStatus ?? 'draft'].label}
+                                  />
+                                ) : null}
+                                <Text fontFamily="mono" fontSize="11px" color="fg.muted">
+                                  v{doc.currentVersion}
+                                </Text>
+                              </HStack>
+                            </Flex>
+                          );
+                        })}
+                      </VStack>
+                    ) : null}
+                  </Box>
+                );
+              })
+            )}
+          </VStack>
+        </VStack>
+      ) : null}
+
+      {/* Center: Studio Reading / Writing Canvas */}
+      <Flex flex="1" direction="column" overflow="hidden" bg="bg.canvas">
         {creatingNew || activeDoc ? (
           <>
-            {/* Top Document Header Bar */}
+            {/* Crisp Top Action Bar */}
             <Flex
-              h="50px"
-              px="20px"
+              h="48px"
+              px="16px"
               align="center"
               justify="space-between"
-              gap="12px"
+              gap="10px"
+              bg="bg.surface"
               borderBottom="1px solid"
               borderColor="border.subtle"
               flexShrink={0}
             >
-              <HStack gap="10px" minW="0">
+              <HStack gap="8px" minW="0">
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  px="6px"
+                  h="28px"
+                  color="fg.secondary"
+                  title={sidebarOpen ? 'Hide docs sidebar (Focus Mode)' : 'Show docs sidebar'}
+                  onClick={() => setSidebarOpen((v) => !v)}
+                >
+                  <SidebarSimple size={15} />
+                </Button>
+
                 {creatingNew ? (
-                  <Text fontSize="14px" fontWeight="600">
-                    New Document
-                  </Text>
+                  <HStack gap="7px">
+                    <Text fontSize="13.5px" fontWeight="600" color="fg.default">
+                      New Document
+                    </Text>
+                    {isDirty ? (
+                      <Text
+                        fontFamily="mono"
+                        fontSize="10px"
+                        px="6px"
+                        py="1px"
+                        borderRadius="full"
+                        bg="warning.bg"
+                        color="warning.fg"
+                      >
+                        Unsaved
+                      </Text>
+                    ) : null}
+                  </HStack>
                 ) : activeDoc ? (
                   <>
-                    <Text fontSize="14px" fontWeight="600" truncate>
+                    <Text fontSize="13.5px" fontWeight="600" truncate>
                       {activeDoc.title}
                     </Text>
                     {(() => {
@@ -637,13 +969,28 @@ export function ProjectDocumentsView({
                         </Text>
                       );
                     })()}
-                    <Text fontFamily="mono" fontSize="11.5px" color="fg.muted">
+                    <Text fontFamily="mono" fontSize="11px" color="fg.muted" flexShrink={0}>
                       v{activeDoc.currentVersion}
                     </Text>
-                    <ActorBadge
-                      actorType={activeDoc.lastActorType}
-                      label={activeDoc.updatedBy?.displayName}
-                    />
+                    {isDirty ? (
+                      <Text
+                        fontFamily="mono"
+                        fontSize="10px"
+                        px="6px"
+                        py="1px"
+                        borderRadius="full"
+                        bg="warning.bg"
+                        color="warning.fg"
+                        flexShrink={0}
+                      >
+                        Unsaved
+                      </Text>
+                    ) : savedToast ? (
+                      <HStack gap="3px" color="success.fg" fontSize="11.5px" flexShrink={0}>
+                        <Check size={12} weight="bold" />
+                        <Text>Saved</Text>
+                      </HStack>
+                    ) : null}
                   </>
                 ) : null}
               </HStack>
@@ -658,17 +1005,20 @@ export function ProjectDocumentsView({
                       borderRadius="md"
                       p="2px"
                       gap="2px"
-                      mr="4px"
                     >
                       {(['write', 'split', 'preview'] as const).map((m) => (
                         <Button
                           key={m}
                           size="xs"
                           h="24px"
+                          px="8px"
                           bg={editorMode === m ? 'bg.surface.active' : 'transparent'}
                           color={editorMode === m ? 'fg.default' : 'fg.secondary'}
                           textTransform="capitalize"
-                          onClick={() => setEditorMode(m)}
+                          onClick={() => {
+                            setEditorMode(m);
+                            if (m === 'split') setSidebarOpen(false);
+                          }}
                         >
                           {m}
                         </Button>
@@ -677,23 +1027,30 @@ export function ProjectDocumentsView({
 
                     <Button
                       size="xs"
+                      h="28px"
                       variant="ghost"
                       onClick={() => {
-                        setEditing(false);
-                        setCreatingNew(false);
+                        runWithDiscardGuard(() => {
+                          setEditing(false);
+                          setCreatingNew(false);
+                          setSaveError(null);
+                        });
                       }}
                     >
                       Cancel
                     </Button>
                     <Button
                       size="xs"
+                      h="28px"
+                      px="12px"
                       bg="accent.solid"
                       color="#FFFFFF"
                       _hover={{ bg: 'accent.hover' }}
-                      disabled={saving || !titleDraft.trim()}
+                      disabled={saving}
                       onClick={() => void handleSave()}
+                      title="Save document (Ctrl/Cmd + S)"
                     >
-                      {saving ? 'Saving…' : 'Save Snapshot'}
+                      {saving ? 'Saving…' : 'Save'}
                     </Button>
                   </>
                 ) : activeDoc ? (
@@ -701,6 +1058,7 @@ export function ProjectDocumentsView({
                     {canWrite && (activeDoc.approvalStatus ?? 'draft') === 'draft' ? (
                       <Button
                         size="xs"
+                        h="28px"
                         variant="outline"
                         disabled={approvalBusy}
                         onClick={async () => {
@@ -723,6 +1081,7 @@ export function ProjectDocumentsView({
                     {canDelete && (activeDoc.approvalStatus ?? 'draft') !== 'approved' ? (
                       <Button
                         size="xs"
+                        h="28px"
                         bg="success.bg"
                         color="success.fg"
                         border="1px solid"
@@ -742,13 +1101,14 @@ export function ProjectDocumentsView({
                         }}
                       >
                         <ShieldCheck size={13} />
-                        Approve Spec
+                        Approve
                       </Button>
                     ) : null}
 
                     {canWrite && (activeDoc.approvalStatus ?? 'draft') !== 'draft' ? (
                       <Button
                         size="xs"
+                        h="28px"
                         variant="ghost"
                         color="fg.muted"
                         disabled={approvalBusy}
@@ -769,24 +1129,11 @@ export function ProjectDocumentsView({
                       </Button>
                     ) : null}
 
-                    {checklistInfo.checklistCount > 0 ? (
-                      <Button
-                        size="xs"
-                        bg="accent.subtle"
-                        color="accent.solid"
-                        border="1px solid"
-                        borderColor="accent.solid"
-                        onClick={() => setChecklistImportOpen(true)}
-                      >
-                        <CheckSquare size={14} />
-                        Extract {checklistInfo.checklistCount} Task
-                        {checklistInfo.checklistCount === 1 ? '' : 's'}
-                      </Button>
-                    ) : null}
-
                     <Button
                       size="xs"
+                      h="28px"
                       variant="ghost"
+                      px="7px"
                       title="Copy raw Markdown"
                       onClick={() => {
                         void navigator.clipboard.writeText(activeDoc.content);
@@ -795,20 +1142,35 @@ export function ProjectDocumentsView({
                       }}
                     >
                       {copiedMd ? <Check size={14} /> : <Copy size={14} />}
-                      {copiedMd ? 'Copied' : 'Copy MD'}
                     </Button>
 
                     <Button
                       size="xs"
+                      h="28px"
                       variant="ghost"
+                      px="7px"
                       title="Download .md file"
                       onClick={handleExportMarkdown}
                     >
                       <DownloadSimple size={14} />
                     </Button>
 
+                    {canWrite ? (
+                      <Button
+                        size="xs"
+                        h="28px"
+                        variant="ghost"
+                        px="7px"
+                        title="Duplicate document"
+                        onClick={() => void handleDuplicateDoc()}
+                      >
+                        <CopySimple size={14} />
+                      </Button>
+                    ) : null}
+
                     <Button
                       size="xs"
+                      h="28px"
                       variant="outline"
                       bg={historyOpen ? 'bg.surface.active' : 'bg.surface'}
                       onClick={() => {
@@ -823,132 +1185,478 @@ export function ProjectDocumentsView({
                     {canDelete ? (
                       <Button
                         size="xs"
+                        h="28px"
                         variant="ghost"
+                        px="7px"
                         color="danger.fg"
                         _hover={{ bg: 'danger.bg' }}
                         title="Delete document"
-                        onClick={async () => {
-                          if (!window.confirm(`Delete "${activeDoc.title}" and all version history?`))
-                            return;
-                          await deleteDoc({ organizationId, documentId: activeDoc.id });
-                          setSelectedDocId(null);
-                          setHistoryOpen(false);
+                        onClick={() => {
+                          setPendingConfirm({
+                            title: `Delete “${activeDoc.title}”?`,
+                            description:
+                              'This permanently removes the document and all of its version history.',
+                            confirmLabel: 'Delete Document',
+                            tone: 'danger',
+                            onConfirm: async () => {
+                              try {
+                                await deleteDoc({ organizationId, documentId: activeDoc.id });
+                                setSelectedDocId(null);
+                                setHistoryOpen(false);
+                                toast.success('Document deleted');
+                              } catch (err) {
+                                toast.error(
+                                  'Delete failed',
+                                  formatConvexError(err, 'Could not delete document.'),
+                                );
+                              }
+                            },
+                          });
                         }}
                       >
                         <Trash size={14} />
                       </Button>
                     ) : null}
 
-                    <Button
-                      size="xs"
-                      bg="accent.solid"
-                      color="#FFFFFF"
-                      _hover={{ bg: 'accent.hover' }}
-                      onClick={() => setEditing(true)}
-                    >
-                      Edit
-                    </Button>
+                    {canWrite ? (
+                      <Button
+                        size="xs"
+                        h="28px"
+                        px="11px"
+                        bg="accent.solid"
+                        color="#FFFFFF"
+                        _hover={{ bg: 'accent.hover' }}
+                        onClick={() => {
+                          let nextTitle = activeDoc.title;
+                          let nextType = activeDoc.documentType;
+                          let nextContent = activeDoc.content;
+                          let nextSummary = '';
+                          try {
+                            const savedDraft = window.sessionStorage.getItem(
+                              `synko.docDraft:${projectId}:${activeDoc.id}`,
+                            );
+                            if (savedDraft) {
+                              const parsed = JSON.parse(savedDraft) as {
+                                titleDraft?: string;
+                                typeDraft?: DocumentType;
+                                contentDraft?: string;
+                                summaryDraft?: string;
+                              };
+                              if (parsed.contentDraft !== undefined) {
+                                nextTitle = parsed.titleDraft ?? nextTitle;
+                                nextType = parsed.typeDraft ?? nextType;
+                                nextContent = parsed.contentDraft;
+                                nextSummary = parsed.summaryDraft ?? '';
+                                toast.info('Restored unsaved draft from this session');
+                              }
+                            }
+                          } catch {
+                            // ignore
+                          }
+                          setTitleDraft(nextTitle);
+                          setTypeDraft(nextType);
+                          setContentDraft(nextContent);
+                          setSummaryDraft(nextSummary);
+                          setSaveError(null);
+                          setEditorMode('write');
+                          setEditing(true);
+                        }}
+                      >
+                        <PencilSimple size={13} />
+                        Edit
+                      </Button>
+                    ) : null}
                   </>
                 ) : null}
               </HStack>
             </Flex>
 
-            {/* Editor Mode: Write | Split | Preview */}
+            {/* Editor Mode: Clean Notion/Linear Document Canvas */}
             {editing ? (
-              <Flex flex="1" direction="column" overflow="hidden" p="20px" gap="12px">
-                <HStack gap="10px">
-                  <Input
-                    flex="2"
-                    placeholder="Document title"
-                    value={titleDraft}
-                    onChange={(e) => setTitleDraft(e.target.value)}
-                  />
-                  <select
-                    value={typeDraft}
-                    onChange={(e) => setTypeDraft(e.target.value as DocumentType)}
-                    style={{ ...nativeSelectStyle, width: '180px' }}
-                  >
-                    <option value="architecture">Architecture</option>
-                    <option value="technical_spec">Technical Spec</option>
-                    <option value="requirement">Requirement</option>
-                    <option value="meeting_notes">Meeting Notes</option>
-                    <option value="general">General</option>
-                  </select>
-                  <Input
-                    flex="1"
-                    placeholder="Change summary (version note)"
-                    value={summaryDraft}
-                    onChange={(e) => setSummaryDraft(e.target.value)}
-                  />
-                </HStack>
-
-                <Flex flex="1" gap="14px" overflow="hidden">
-                  {editorMode !== 'preview' ? (
-                    <Textarea
-                      flex="1"
-                      h="100%"
-                      bg="bg.input"
-                      borderColor="border.default"
-                      fontFamily="mono"
-                      fontSize="13px"
-                      lineHeight="21px"
-                      resize="none"
-                      value={contentDraft}
-                      onChange={(e) => setContentDraft(e.target.value)}
+              <Flex flex="1" direction="column" overflow="hidden">
+                <Flex
+                  flex="1"
+                  direction="column"
+                  overflow="hidden"
+                  px={editorMode === 'split' ? '18px' : { base: '18px', md: '32px' }}
+                  pt="18px"
+                  pb="12px"
+                  maxW={editorMode === 'split' ? '100%' : '940px'}
+                  w="100%"
+                  mx="auto"
+                  gap="10px"
+                >
+                  {/* Borderless Prominent Title + Inline Meta Row */}
+                  <Box>
+                    <Input
+                      ref={titleInputRef}
+                      placeholder="Untitled document (or paste Markdown with a # Heading)…"
+                      value={titleDraft}
+                      onChange={(e) => {
+                        setTitleDraft(e.target.value);
+                        if (saveError) setSaveError(null);
+                      }}
+                      fontSize="24px"
+                      fontWeight="600"
+                      letterSpacing="-0.02em"
+                      h="40px"
+                      px="0"
+                      bg="transparent"
+                      border="none"
+                      _focusVisible={{ outline: 'none', boxShadow: 'none' }}
                     />
-                  ) : null}
+                    {saveError ? (
+                      <Text fontSize="12px" color="danger.fg" mt="2px">
+                        {saveError}
+                      </Text>
+                    ) : null}
 
-                  {editorMode !== 'write' ? (
-                    <Box
-                      flex="1"
-                      h="100%"
-                      overflowY="auto"
-                      p="20px"
-                      bg="bg.surface"
-                      border="1px solid"
-                      borderColor="border.subtle"
-                      borderRadius="md"
-                    >
-                      <MarkdownRenderer content={contentDraft} />
-                    </Box>
-                  ) : null}
-                </Flex>
-              </Flex>
-            ) : activeDoc ? (
-              /* Reading Mode: Linked Tasks Strip + GFM Canvas + Optional TOC Rail */
-              <Flex flex="1" overflow="hidden">
-                <Box flex="1" overflowY="auto" p="28px">
-                  <Box maxW="780px" mx="auto">
-                    {/* Metadata + Linked Tasks Strip */}
                     <Flex
                       align="center"
                       justify="space-between"
+                      gap="10px"
                       wrap="wrap"
-                      gap="8px"
-                      mb="16px"
-                      pb="14px"
+                      mt="6px"
+                      pb="10px"
                       borderBottom="1px solid"
                       borderColor="border.subtle"
                     >
                       <HStack gap="8px" wrap="wrap">
+                        <select
+                          aria-label="Document type"
+                          value={typeDraft}
+                          onChange={(e) => setTypeDraft(e.target.value as DocumentType)}
+                          style={{
+                            ...nativeSelectStyle,
+                            width: '150px',
+                            height: '28px',
+                            fontSize: '12px',
+                          }}
+                        >
+                          <option value="architecture">Architecture</option>
+                          <option value="technical_spec">Technical Spec</option>
+                          <option value="requirement">Requirement</option>
+                          <option value="meeting_notes">Meeting Notes</option>
+                          <option value="general">General / QA</option>
+                        </select>
+                        <Input
+                          h="28px"
+                          w={{ base: '180px', md: '260px' }}
+                          fontSize="12px"
+                          placeholder="Optional version note (e.g. Added QA sign-off)…"
+                          value={summaryDraft}
+                          onChange={(e) => setSummaryDraft(e.target.value)}
+                        />
+                      </HStack>
+
+                      {/* Lightweight Markdown Formatting Toolbar */}
+                      {editorMode !== 'preview' ? (
+                        <HStack gap="2px" wrap="wrap">
+                          <Button
+                            type="button"
+                            size="xs"
+                            h="26px"
+                            px="6px"
+                            variant="ghost"
+                            title="Heading 1"
+                            onClick={() => insertFormatting('# ', '', 'Heading')}
+                          >
+                            <TextHOne size={14} />
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            h="26px"
+                            px="6px"
+                            variant="ghost"
+                            title="Heading 2"
+                            onClick={() => insertFormatting('## ', '', 'Section')}
+                          >
+                            <TextHTwo size={14} />
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            h="26px"
+                            px="6px"
+                            variant="ghost"
+                            title="Bold"
+                            onClick={() => insertFormatting('**', '**', 'bold text')}
+                          >
+                            <TextB size={14} />
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            h="26px"
+                            px="6px"
+                            variant="ghost"
+                            title="Italic"
+                            onClick={() => insertFormatting('*', '*', 'italic')}
+                          >
+                            <TextItalic size={14} />
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            h="26px"
+                            px="6px"
+                            variant="ghost"
+                            title="Code block"
+                            onClick={() => insertFormatting('\n```ts\n', '\n```\n', '// code')}
+                          >
+                            <Code size={14} />
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            h="26px"
+                            px="6px"
+                            variant="ghost"
+                            title="Checklist item"
+                            onClick={() => insertFormatting('\n- [ ] ', '', 'Checklist item')}
+                          >
+                            <CheckSquare size={14} />
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            h="26px"
+                            px="6px"
+                            variant="ghost"
+                            title="Insert table"
+                            onClick={() =>
+                              insertFormatting(
+                                '\n| Column 1 | Column 2 | Status |\n|---|---|---|\n| ',
+                                ' | Details | Pending |\n',
+                                'Item',
+                              )
+                            }
+                          >
+                            <Table size={14} />
+                          </Button>
+                          <Button
+                            type="button"
+                            size="xs"
+                            h="26px"
+                            px="6px"
+                            variant="ghost"
+                            title="Callout / Quote"
+                            onClick={() => insertFormatting('\n> ', '', 'Important note')}
+                          >
+                            <Quotes size={14} />
+                          </Button>
+                        </HStack>
+                      ) : null}
+                    </Flex>
+                  </Box>
+
+                  {/* Main Editor / Split / Preview Panes */}
+                  <Flex flex="1" gap="16px" overflow="hidden" minH="0">
+                    {editorMode !== 'preview' ? (
+                      <Textarea
+                        ref={textareaRef}
+                        flex="1"
+                        minW="0"
+                        h="100%"
+                        p="16px"
+                        bg="bg.surface"
+                        border="1px solid"
+                        borderColor="border.subtle"
+                        borderRadius="md"
+                        fontFamily="mono"
+                        fontSize="13.5px"
+                        lineHeight="22px"
+                        resize="none"
+                        placeholder="Write or paste Markdown here… (GFM tables, checklists - [ ], code blocks, and SYNK-12 task keys are supported)"
+                        value={contentDraft}
+                        onChange={(e) => handleContentChange(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Tab') {
+                            e.preventDefault();
+                            insertFormatting('  ');
+                          }
+                        }}
+                        _focusVisible={{ borderColor: 'accent.solid', outline: 'none' }}
+                      />
+                    ) : null}
+
+                    {editorMode !== 'write' ? (
+                      <Box
+                        flex="1"
+                        minW="0"
+                        h="100%"
+                        overflowY="auto"
+                        p="22px"
+                        bg="bg.surface"
+                        border="1px solid"
+                        borderColor="border.subtle"
+                        borderRadius="md"
+                      >
+                        <MarkdownRenderer content={contentDraft} onOpenTask={onOpenTask} />
+                      </Box>
+                    ) : null}
+                  </Flex>
+                </Flex>
+
+                {/* Crisp Bottom Status Footer */}
+                <Flex
+                  h="32px"
+                  px="18px"
+                  align="center"
+                  justify="space-between"
+                  bg="bg.surface"
+                  borderTop="1px solid"
+                  borderColor="border.subtle"
+                  fontFamily="mono"
+                  fontSize="11px"
+                  color="fg.muted"
+                  flexShrink={0}
+                >
+                  <HStack gap="12px">
+                    <Text>{readingStats.words} words</Text>
+                    <Text>·</Text>
+                    <Text>{readingStats.minutes} min read</Text>
+                    {checklistStats.total > 0 ? (
+                      <>
+                        <Text>·</Text>
+                        <Text color="fg.secondary">
+                          {checklistStats.checked}/{checklistStats.total} checks
+                        </Text>
+                      </>
+                    ) : null}
+                  </HStack>
+                  <Text>Ctrl/Cmd + S to save</Text>
+                </Flex>
+              </Flex>
+            ) : activeDoc ? (
+              /* Reading Mode: Spacious Living Document Canvas + Optional TOC Rail */
+              <Flex flex="1" overflow="hidden">
+                <Box flex="1" overflowY="auto" px={{ base: '20px', md: '36px' }} py="28px">
+                  <Box maxW="860px" mx="auto">
+                    {/* Prominent Document Header */}
+                    <Box mb="20px" pb="16px" borderBottom="1px solid" borderColor="border.subtle">
+                      <HStack gap="8px" mb="8px" wrap="wrap">
                         <Text
                           px="7px"
-                          py="2px"
-                          borderRadius="sm"
-                          bg="bg.sidebar"
+                          py="1px"
+                          borderRadius="xs"
+                          bg="bg.surface"
                           border="1px solid"
                           borderColor="border.subtle"
                           fontFamily="mono"
-                          fontSize="11px"
+                          fontSize="10.5px"
                           color="fg.secondary"
                         >
                           {DOC_TYPE_META[activeDoc.documentType].label}
                         </Text>
-                        <Text fontFamily="mono" fontSize="11.5px" color="fg.muted">
-                          /{activeDoc.slug} · updated {formatRelativeTime(activeDoc.updatedAt)}
+                        <Text fontFamily="mono" fontSize="11px" color="fg.muted">
+                          /{activeDoc.slug}
+                        </Text>
+                        <Text color="fg.muted">·</Text>
+                        <Text fontFamily="mono" fontSize="11px" color="fg.muted">
+                          {readingStats.words} words ({readingStats.minutes} min read)
+                        </Text>
+                        <Text color="fg.muted">·</Text>
+                        <Text fontFamily="mono" fontSize="11px" color="fg.muted">
+                          updated {formatRelativeTime(activeDoc.updatedAt)}
                         </Text>
                       </HStack>
-                    </Flex>
+
+                      <Text
+                        fontSize="28px"
+                        fontWeight="600"
+                        letterSpacing="-0.025em"
+                        lineHeight="36px"
+                        color="fg.default"
+                        mb="10px"
+                      >
+                        {activeDoc.title}
+                      </Text>
+
+                      <HStack gap="10px" wrap="wrap">
+                        <ActorBadge
+                          actorType={activeDoc.lastActorType}
+                          label={activeDoc.updatedBy?.displayName}
+                        />
+                        {activeDoc.approvalStatus === 'approved' && activeDoc.approvedBy ? (
+                          <HStack gap="5px" fontSize="12px" color="success.fg">
+                            <ShieldCheck size={13} />
+                            <Text>
+                              Approved by {activeDoc.approvedBy.displayName}
+                              {activeDoc.approvedAt
+                                ? ` · ${formatRelativeTime(activeDoc.approvedAt)}`
+                                : ''}
+                            </Text>
+                          </HStack>
+                        ) : null}
+                      </HStack>
+                    </Box>
+
+                    {/* Living Checklist Progress Bar (for QA checklists & specs with - [ ]) */}
+                    {checklistStats.total > 0 ? (
+                      <Box
+                        mb="18px"
+                        p="12px 14px"
+                        bg="bg.surface"
+                        border="1px solid"
+                        borderColor="border.subtle"
+                        borderRadius="md"
+                      >
+                        <Flex
+                          justify="space-between"
+                          align="center"
+                          gap="10px"
+                          wrap="wrap"
+                          mb="8px"
+                        >
+                          <HStack gap="8px">
+                            <CheckSquare size={15} color="var(--chakra-colors-accent-solid)" />
+                            <Text fontSize="12.5px" fontWeight="600" color="fg.default">
+                              Checklist Progress
+                            </Text>
+                            <Text fontFamily="mono" fontSize="11.5px" color="fg.secondary">
+                              {checklistStats.checked}/{checklistStats.total} (
+                              {Math.round((checklistStats.checked / checklistStats.total) * 100)}%)
+                            </Text>
+                            {canWrite ? (
+                              <Text fontSize="11.5px" color="fg.muted">
+                                · Click any checkbox below to toggle
+                              </Text>
+                            ) : null}
+                          </HStack>
+
+                          {checklistInfo.checklistCount > 0 && canWrite ? (
+                            <Button
+                              size="xs"
+                              h="24px"
+                              bg="accent.subtle"
+                              color="accent.solid"
+                              border="1px solid"
+                              borderColor="accent.border"
+                              onClick={() => setChecklistImportOpen(true)}
+                            >
+                              <CheckSquare size={12} />
+                              Extract {checklistInfo.checklistCount} Task
+                              {checklistInfo.checklistCount === 1 ? '' : 's'}
+                            </Button>
+                          ) : null}
+                        </Flex>
+                        <Box h="5px" borderRadius="full" bg="bg.canvas" overflow="hidden">
+                          <Box
+                            h="100%"
+                            borderRadius="full"
+                            bg={
+                              checklistStats.checked === checklistStats.total
+                                ? 'status.done'
+                                : 'accent.solid'
+                            }
+                            w={`${Math.round((checklistStats.checked / checklistStats.total) * 100)}%`}
+                            transition="width 180ms ease"
+                          />
+                        </Box>
+                      </Box>
+                    ) : null}
 
                     {/* Linked Tasks Strip (Task <-> Spec Bidirectional Context) */}
                     <Box
@@ -961,7 +1669,7 @@ export function ProjectDocumentsView({
                     >
                       <Flex align="center" justify="space-between" wrap="wrap" gap="8px">
                         <HStack gap="6px" wrap="wrap">
-                          <Link size={14} color="#71747F" />
+                          <Link size={14} color="var(--chakra-colors-fg-muted)" />
                           <Text fontSize="12px" fontWeight="600" color="fg.secondary">
                             Linked Tasks ({activeDoc.linkedTasks.length})
                           </Text>
@@ -987,38 +1695,72 @@ export function ProjectDocumentsView({
                                   {lt.key}
                                 </Text>
                               </HStack>
-                              <Box
-                                as="button"
-                                cursor="pointer"
-                                color="fg.muted"
-                                _hover={{ color: 'danger.fg' }}
-                                title="Unlink task"
-                                onClick={() =>
-                                  void linkTaskMutation({
-                                    organizationId,
-                                    action: 'remove',
-                                    taskRef: lt.key,
-                                    documentId: activeDoc.id,
-                                  })
-                                }
-                              >
-                                <LinkBreak size={11} />
-                              </Box>
+                              {canWrite ? (
+                                <chakra.button
+                                  type="button"
+                                  cursor="pointer"
+                                  color="fg.muted"
+                                  bg="transparent"
+                                  border="none"
+                                  p="0"
+                                  display="inline-flex"
+                                  alignItems="center"
+                                  _hover={{ color: 'danger.fg' }}
+                                  title="Unlink task"
+                                  onClick={() =>
+                                    void linkTaskMutation({
+                                      organizationId,
+                                      action: 'remove',
+                                      taskRef: lt.key,
+                                      documentId: activeDoc.id,
+                                    }).catch((err) =>
+                                      toast.error(
+                                        'Unlink failed',
+                                        formatConvexError(err, 'Could not unlink task.'),
+                                      ),
+                                    )
+                                  }
+                                >
+                                  <LinkBreak size={11} />
+                                </chakra.button>
+                              ) : null}
                             </HStack>
                           ))}
                         </HStack>
 
-                        <HStack gap="4px">
-                          <Input
-                            h="26px"
-                            w="120px"
-                            fontSize="11.5px"
-                            fontFamily="mono"
-                            placeholder="Link PO-1…"
-                            value={taskLinkInput}
-                            onChange={(e) => setTaskLinkInput(e.target.value.toUpperCase())}
-                            onKeyDown={async (e) => {
-                              if (e.key === 'Enter' && taskLinkInput.trim()) {
+                        {canWrite ? (
+                          <HStack gap="4px">
+                            <Input
+                              h="26px"
+                              w="120px"
+                              fontSize="11.5px"
+                              fontFamily="mono"
+                              placeholder="Link PO-1…"
+                              value={taskLinkInput}
+                              onChange={(e) => setTaskLinkInput(e.target.value.toUpperCase())}
+                              onKeyDown={async (e) => {
+                                if (e.key === 'Enter' && taskLinkInput.trim()) {
+                                  setTaskLinkError(null);
+                                  try {
+                                    await linkTaskMutation({
+                                      organizationId,
+                                      action: 'add',
+                                      taskRef: taskLinkInput.trim(),
+                                      documentId: activeDoc.id,
+                                    });
+                                    setTaskLinkInput('');
+                                  } catch (err) {
+                                    setTaskLinkError(formatConvexError(err, 'Task not found.'));
+                                  }
+                                }
+                              }}
+                            />
+                            <Button
+                              size="xs"
+                              h="26px"
+                              variant="outline"
+                              onClick={async () => {
+                                if (!taskLinkInput.trim()) return;
                                 setTaskLinkError(null);
                                 try {
                                   await linkTaskMutation({
@@ -1031,32 +1773,12 @@ export function ProjectDocumentsView({
                                 } catch (err) {
                                   setTaskLinkError(formatConvexError(err, 'Task not found.'));
                                 }
-                              }
-                            }}
-                          />
-                          <Button
-                            size="xs"
-                            h="26px"
-                            variant="outline"
-                            onClick={async () => {
-                              if (!taskLinkInput.trim()) return;
-                              setTaskLinkError(null);
-                              try {
-                                await linkTaskMutation({
-                                  organizationId,
-                                  action: 'add',
-                                  taskRef: taskLinkInput.trim(),
-                                  documentId: activeDoc.id,
-                                });
-                                setTaskLinkInput('');
-                              } catch (err) {
-                                setTaskLinkError(formatConvexError(err, 'Task not found.'));
-                              }
-                            }}
-                          >
-                            Link
-                          </Button>
-                        </HStack>
+                              }}
+                            >
+                              Link
+                            </Button>
+                          </HStack>
+                        ) : null}
                       </Flex>
 
                       {taskLinkError ? (
@@ -1066,8 +1788,22 @@ export function ProjectDocumentsView({
                       ) : null}
                     </Box>
 
-                    {/* Rendered GFM Markdown */}
-                    <MarkdownRenderer content={activeDoc.content} />
+                    {/* Rendered GFM Markdown (interactive checkboxes + wide-table scroll + clickable task keys) */}
+                    <Box
+                      p={{ base: '18px', md: '28px' }}
+                      bg="bg.surface"
+                      border="1px solid"
+                      borderColor="border.subtle"
+                      borderRadius="lg"
+                    >
+                      <MarkdownRenderer
+                        content={activeDoc.content}
+                        onToggleCheckbox={
+                          canWrite ? (idx) => void handleToggleReadCheckbox(idx) : undefined
+                        }
+                        onOpenTask={onOpenTask}
+                      />
+                    </Box>
                   </Box>
                 </Box>
 
@@ -1077,6 +1813,7 @@ export function ProjectDocumentsView({
                     w="210px"
                     minW="210px"
                     p="20px 14px"
+                    bg="bg.surface"
                     borderLeft="1px solid"
                     borderColor="border.subtle"
                     overflowY="auto"
@@ -1093,7 +1830,7 @@ export function ProjectDocumentsView({
                     >
                       On this page
                     </Text>
-                    <VStack align="stretch" gap="4px">
+                    <VStack align="stretch" gap="5px">
                       {headings.map((h, i) => (
                         <Text
                           key={`${h.id}-${i}`}
@@ -1120,43 +1857,43 @@ export function ProjectDocumentsView({
           </>
         ) : (
           <Flex flex="1" align="center" justify="center" p="28px">
-            <VStack gap="10px">
-              <Text fontSize="14px" color="fg.muted">
-                Select a document, upload a `.md` file, or start from a spec template.
+            <VStack gap="12px" maxW="420px" textAlign="center">
+              <FileText size={28} color="var(--chakra-colors-fg-muted)" />
+              <Text fontSize="15px" fontWeight="600" color="fg.default">
+                Project Knowledge Base
               </Text>
-              <HStack gap="8px">
-                <Button
-                  size="sm"
-                  bg="accent.solid"
-                  color="#FFFFFF"
-                  _hover={{ bg: 'accent.hover' }}
-                  onClick={() =>
-                    startNewDoc({
-                      title: DOC_TEMPLATES[0]!.defaultTitle,
-                      documentType: DOC_TEMPLATES[0]!.documentType,
-                      content: DOC_TEMPLATES[0]!.content,
-                      summary: 'Created from Technical Spec template',
-                    })
-                  }
-                >
-                  <Plus size={14} />
-                  New Technical Spec
-                </Button>
-                <Button
-                  size="sm"
-                  variant="outline"
-                  onClick={() => fileInputRef.current?.click()}
-                >
-                  <UploadSimple size={14} />
-                  Upload .md
-                </Button>
-              </HStack>
+              <Text fontSize="13px" color="fg.muted">
+                Write specs, QA checklists, ADRs, or STRIDE threat models — or drag &amp; drop
+                existing `.md` files directly into the sidebar.
+              </Text>
+              {canWrite ? (
+                <HStack gap="8px" pt="4px">
+                  <Button
+                    size="sm"
+                    bg="accent.solid"
+                    color="#FFFFFF"
+                    _hover={{ bg: 'accent.hover' }}
+                    onClick={() => startNewDoc()}
+                  >
+                    <Plus size={14} />
+                    New Document
+                  </Button>
+                  <Button
+                    size="sm"
+                    variant="outline"
+                    onClick={() => fileInputRef.current?.click()}
+                  >
+                    <UploadSimple size={14} />
+                    Upload .md
+                  </Button>
+                </HStack>
+              ) : null}
             </VStack>
           </Flex>
         )}
       </Flex>
 
-      {/* Upgraded Version History & Diff Drawer (vN vs vN-1 OR vs Head) */}
+      {/* Version History & Diff Drawer (vN vs vN-1 OR vs Head) */}
       {historyOpen && activeDoc ? (
         <Flex
           w="420px"
@@ -1167,7 +1904,7 @@ export function ProjectDocumentsView({
           direction="column"
         >
           <Flex
-            h="50px"
+            h="48px"
             px="14px"
             align="center"
             justify="space-between"
@@ -1182,7 +1919,6 @@ export function ProjectDocumentsView({
             </Button>
           </Flex>
 
-          {/* Diff Mode Switcher */}
           <Flex
             px="12px"
             py="8px"
@@ -1266,7 +2002,6 @@ export function ProjectDocumentsView({
             ))}
           </VStack>
 
-          {/* Unified Line Diff Viewer with + / - stats */}
           <Box flex="1" overflowY="auto" p="12px">
             {compareVersionNum === null ? (
               <Text fontSize="12.5px" color="fg.muted">
@@ -1291,7 +2026,7 @@ export function ProjectDocumentsView({
                     </Text>
                   </HStack>
 
-                  {comparedVersion.versionNumber !== activeDoc.currentVersion ? (
+                  {canWrite && comparedVersion.versionNumber !== activeDoc.currentVersion ? (
                     <Button
                       size="xs"
                       bg="accent.solid"
@@ -1361,6 +2096,26 @@ export function ProjectDocumentsView({
         initialInput={checklistInfo.markdown}
         initialFormat="markdown"
         onClose={() => setChecklistImportOpen(false)}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingConfirm)}
+        title={pendingConfirm?.title ?? ''}
+        description={pendingConfirm?.description ?? ''}
+        confirmLabel={pendingConfirm?.confirmLabel}
+        tone={pendingConfirm?.tone}
+        busy={confirmBusy}
+        onCancel={() => setPendingConfirm(null)}
+        onConfirm={async () => {
+          if (!pendingConfirm) return;
+          setConfirmBusy(true);
+          try {
+            await pendingConfirm.onConfirm();
+            setPendingConfirm(null);
+          } finally {
+            setConfirmBusy(false);
+          }
+        }}
       />
     </Flex>
   );

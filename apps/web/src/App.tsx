@@ -30,6 +30,7 @@ import {
 import type { OrgRole } from '@synko/shared';
 import { useConvexAuth, useMutation, useQuery } from 'convex/react';
 import { useEffect, useMemo, useState } from 'react';
+import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { CommandPalette, type CommandItem } from './components/CommandPalette';
 import { NotificationsPopover } from './components/NotificationsPopover';
 import { ActivityFeedView } from './features/activity/ActivityFeedView';
@@ -40,7 +41,7 @@ import { InboxView } from './features/inbox/InboxView';
 import { ProjectOverview } from './features/overview/ProjectOverview';
 import { WorkspaceOverview } from './features/overview/WorkspaceOverview';
 import { ProjectPlanningView } from './features/planning/ProjectPlanningView';
-import { SettingsView, type SettingsSection } from './features/settings/SettingsView';
+import { SettingsView } from './features/settings/SettingsView';
 import { ProjectSettingsView } from './features/settings/ProjectSettingsView';
 import { AgentDraftsView } from './features/tasks/AgentDraftsView';
 import { MyTasksView } from './features/tasks/MyTasksView';
@@ -48,11 +49,19 @@ import { ProjectCalendarView } from './features/tasks/ProjectCalendarView';
 import { ProjectTasksView } from './features/tasks/ProjectTasksView';
 import { TaskDetailDrawer } from './features/tasks/TaskDetailDrawer';
 import { formatConvexError } from './lib/format';
+import { QueryCacheProvider } from './lib/queryCache';
+import {
+  loadInitialRoute,
+  parseRouteFromHash,
+  persistRouteToUrl,
+  type ViewState,
+} from './lib/router';
 import { useColorMode } from './theme/ColorModeContext';
 import { SynkoMark } from './components/icons/SynkoLogo';
 
 const PENDING_INVITE_KEY = 'synko.pendingInviteToken';
 const ACTIVE_ORG_KEY = 'synko.activeOrgId';
+const SIDEBAR_OPEN_KEY = 'synko.sidebarOpen';
 
 function captureInviteFromUrl(): string | null {
   try {
@@ -71,31 +80,6 @@ function captureInviteFromUrl(): string | null {
     return null;
   }
 }
-
-type ViewState =
-  | { kind: 'workspace-projects' }
-  | { kind: 'workspace-my-tasks' }
-  | { kind: 'workspace-inbox' }
-  | { kind: 'workspace-activity' }
-  | { kind: 'workspace-settings'; section: SettingsSection }
-  | {
-      kind: 'project';
-      projectId: Id<'projects'>;
-      tab:
-        | 'overview'
-        | 'tasks'
-        | 'calendar'
-        | 'drafts'
-        | 'planning'
-        | 'documents'
-        | 'development'
-        | 'activity'
-        | 'settings';
-      docId?: Id<'documents'>;
-      cycleId?: Id<'cycles'>;
-      milestoneId?: Id<'milestones'>;
-      settingsSection?: 'general' | 'mcp';
-    };
 
 export function App() {
   const { isLoading, isAuthenticated } = useConvexAuth();
@@ -130,7 +114,14 @@ function AuthenticatedWorkbench() {
   const acceptInvite = useMutation(api.api.organizations.acceptInvite);
   const [bootstrapping, setBootstrapping] = useState(false);
 
-  const [sidebarOpen, setSidebarOpen] = useState(true);
+  const [sidebarOpen, setSidebarOpen] = useState<boolean>(() => {
+    try {
+      const saved = window.localStorage.getItem(SIDEBAR_OPEN_KEY);
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
   const [paletteOpen, setPaletteOpen] = useState(false);
   const [orgSwitcherOpen, setOrgSwitcherOpen] = useState(false);
   const [projectSwitcherOpen, setProjectSwitcherOpen] = useState(false);
@@ -148,9 +139,37 @@ function AuthenticatedWorkbench() {
   );
   const [acceptingInvite, setAcceptingInvite] = useState(false);
   const [inviteAcceptError, setInviteAcceptError] = useState<string | null>(null);
-  const [view, setView] = useState<ViewState>({ kind: 'workspace-projects' });
-  const [openTaskRef, setOpenTaskRef] = useState<string | null>(null);
+  const initialRoute = useMemo(() => loadInitialRoute(), []);
+  const [view, setView] = useState<ViewState>(initialRoute.view);
+  const [openTaskRef, setOpenTaskRef] = useState<string | null>(initialRoute.taskRef);
   const [createTaskOpen, setCreateTaskOpen] = useState(false);
+
+  // Persist sidebar toggle
+  useEffect(() => {
+    try {
+      window.localStorage.setItem(SIDEBAR_OPEN_KEY, String(sidebarOpen));
+    } catch {
+      // ignore storage errors
+    }
+  }, [sidebarOpen]);
+
+  // Keep URL hash in sync with active screen + open task so F5 reload stays put
+  useEffect(() => {
+    persistRouteToUrl(view, openTaskRef);
+  }, [view, openTaskRef]);
+
+  // Support native browser Back / Forward buttons
+  useEffect(() => {
+    const onHashChange = () => {
+      const parsed = parseRouteFromHash(window.location.hash);
+      if (parsed) {
+        setView(parsed.view);
+        setOpenTaskRef(parsed.taskRef);
+      }
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
+  }, []);
 
   const invitePreview = useQuery(
     api.api.organizations.previewInvite,
@@ -210,6 +229,17 @@ function AuthenticatedWorkbench() {
     activeOrg ? { organizationId: activeOrg.id, unreadOnly: true, limit: 1 } : 'skip',
   );
   const unreadInboxCount = inboxSummary?.unreadCount ?? 0;
+
+  // If a bookmarked/reloaded project URL belongs to another workspace or was deleted, recover cleanly
+  useEffect(() => {
+    if (view.kind === 'project' && projects !== undefined) {
+      const exists = projects.some((p) => p.id === view.projectId);
+      if (!exists) {
+        setView({ kind: 'workspace-projects' });
+        setOpenTaskRef(null);
+      }
+    }
+  }, [view, projects]);
 
   // Global keyboard shortcuts (Cmd+K, [, C, Esc)
   useEffect(() => {
@@ -358,6 +388,7 @@ function AuthenticatedWorkbench() {
       : null;
 
   return (
+    <QueryCacheProvider namespace={`${me.profile.id}::${activeOrg.id}`}>
     <Flex direction="column" h="100vh" bg="bg.canvas" color="fg.default" overflow="hidden">
       {/* Full-Width Supabase-Style 52px Top Context Bar */}
       <Flex
@@ -628,7 +659,7 @@ function AuthenticatedWorkbench() {
             onClick={() => setPaletteOpen(true)}
           >
             <HStack gap="6px">
-              <MagnifyingGlass size={14} color="#63656F" />
+              <MagnifyingGlass size={14} color="var(--chakra-colors-fg-muted)" />
               <Text fontSize="13px" color="fg.muted" display={{ base: 'none', sm: 'block' }}>
                 Search…
               </Text>
@@ -982,6 +1013,16 @@ function AuthenticatedWorkbench() {
             setProfileMenuOpen(false);
           }}
         >
+          <AppErrorBoundary
+            scopeLabel={
+              view.kind === 'project' ? `${activeProject?.name ?? 'Project'} (${view.tab})` : view.kind
+            }
+            resetKey={`${activeOrg.id}:${view.kind}:${view.kind === 'project' ? `${view.projectId}:${view.tab}` : ''}`}
+            onResetNavigate={() => {
+              setOpenTaskRef(null);
+              setView({ kind: 'workspace-projects' });
+            }}
+          >
           {view.kind === 'workspace-projects' ? (
             <WorkspaceOverview
               organizationId={activeOrg.id}
@@ -1003,13 +1044,9 @@ function AuthenticatedWorkbench() {
           ) : view.kind === 'workspace-my-tasks' ? (
             <MyTasksView
               organizationId={activeOrg.id}
-              canInvite={activeOrg.role === 'owner' || activeOrg.role === 'admin'}
               onOpenTask={(key) => setOpenTaskRef(key)}
               onOpenProject={(projectId) =>
                 setView({ kind: 'project', projectId, tab: 'tasks' })
-              }
-              onInviteClick={() =>
-                setView({ kind: 'workspace-settings', section: 'members' })
               }
             />
           ) : view.kind === 'workspace-inbox' ? (
@@ -1077,16 +1114,9 @@ function AuthenticatedWorkbench() {
               projectKey={activeProject?.key}
               currentProfileId={me.profile.id}
               canWrite={(activeProject?.myRole ?? activeOrg.role) !== 'viewer'}
-              canInvite={
-                (activeProject?.myRole ?? activeOrg.role) === 'owner' ||
-                (activeProject?.myRole ?? activeOrg.role) === 'admin'
-              }
               initialCycleId={view.cycleId ?? null}
               initialMilestoneId={view.milestoneId ?? null}
               onOpenTask={(key) => setOpenTaskRef(key)}
-              onInviteClick={() =>
-                setView({ kind: 'project', projectId: view.projectId, tab: 'settings' })
-              }
               createOpen={createTaskOpen}
               onOpenCreate={() => setCreateTaskOpen(true)}
               onCloseCreate={() => setCreateTaskOpen(false)}
@@ -1096,14 +1126,7 @@ function AuthenticatedWorkbench() {
               organizationId={activeOrg.id}
               projectId={view.projectId}
               projectKey={activeProject?.key}
-              canInvite={
-                (activeProject?.myRole ?? activeOrg.role) === 'owner' ||
-                (activeProject?.myRole ?? activeOrg.role) === 'admin'
-              }
               onOpenTask={(key) => setOpenTaskRef(key)}
-              onInviteClick={() =>
-                setView({ kind: 'project', projectId: view.projectId, tab: 'settings' })
-              }
             />
           ) : view.tab === 'drafts' ? (
             <AgentDraftsView
@@ -1123,6 +1146,7 @@ function AuthenticatedWorkbench() {
             <ProjectPlanningView
               organizationId={activeOrg.id}
               projectId={view.projectId}
+              canWrite={(activeProject?.myRole ?? activeOrg.role) !== 'viewer'}
               canDelete={
                 (activeProject?.myRole ?? activeOrg.role) === 'owner' ||
                 (activeProject?.myRole ?? activeOrg.role) === 'admin'
@@ -1154,6 +1178,7 @@ function AuthenticatedWorkbench() {
             <ProjectDevelopmentView
               organizationId={activeOrg.id}
               projectId={view.projectId}
+              canWrite={(activeProject?.myRole ?? activeOrg.role) !== 'viewer'}
               onOpenTask={(key) => setOpenTaskRef(key)}
             />
           ) : view.tab === 'settings' ? (
@@ -1176,12 +1201,14 @@ function AuthenticatedWorkbench() {
               onOpenTask={(key) => setOpenTaskRef(key)}
             />
           )}
+          </AppErrorBoundary>
         </Flex>
       </Flex>
 
       <TaskDetailDrawer
         organizationId={activeOrg.id}
         taskRef={openTaskRef}
+        canWrite={(activeProject?.myRole ?? activeOrg.role) !== 'viewer'}
         canDelete={
           (activeProject?.myRole ?? activeOrg.role) === 'owner' ||
           (activeProject?.myRole ?? activeOrg.role) === 'admin'
@@ -1351,6 +1378,7 @@ function AuthenticatedWorkbench() {
         </Flex>
       ) : null}
     </Flex>
+    </QueryCacheProvider>
   );
 }
 

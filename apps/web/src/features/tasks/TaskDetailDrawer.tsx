@@ -1,4 +1,4 @@
-import { Box, Button, Flex, HStack, Input, Text, Textarea, VStack } from '@chakra-ui/react';
+import { Box, Button, chakra, Flex, HStack, Input, Text, Textarea, VStack } from '@chakra-ui/react';
 import { api } from '@convex/_generated/api';
 import type { Id } from '@convex/_generated/dataModel';
 import {
@@ -24,18 +24,22 @@ import {
   type TaskStatus,
   type TaskType,
 } from '@synko/shared';
-import { useMutation, useQuery } from 'convex/react';
+import { useMutation } from 'convex/react';
 import { useEffect, useState, type FormEvent } from 'react';
 import { ActorBadge } from '../../components/ActorBadge';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
 import { MarkdownRenderer } from '../../components/MarkdownRenderer';
+import { useToast } from '../../components/ToastProvider';
 import { GitHubCommitIcon, GitHubPrIcon } from '../../components/icons/GitHubIcons';
 import { PriorityIcon } from '../../components/icons/PriorityIcon';
 import { StatusIcon } from '../../components/icons/StatusIcon';
 import { formatConvexError, formatRelativeTime, nativeSelectStyle } from '../../lib/format';
+import { useCachedQuery } from '../../lib/queryCache';
 
 interface TaskDetailDrawerProps {
   organizationId: Id<'organizations'>;
   taskRef: string | null;
+  canWrite?: boolean;
   canDelete: boolean;
   onClose: () => void;
   onOpenTask: (taskKey: string) => void;
@@ -59,32 +63,37 @@ const SSDLC_STARTER_CHECKS: Array<{ text: string; kind: TaskChecklistKind }> = [
 export function TaskDetailDrawer({
   organizationId,
   taskRef,
+  canWrite = true,
   canDelete,
   onClose,
   onOpenTask,
   onOpenDocument,
 }: TaskDetailDrawerProps) {
-  const detail = useQuery(
+  const toast = useToast();
+  const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deletingTask, setDeletingTask] = useState(false);
+
+  const detail = useCachedQuery(
     api.api.tasks.getContext,
     taskRef ? { organizationId, taskRef } : 'skip',
   );
-  const projectDocs = useQuery(
+  const projectDocs = useCachedQuery(
     api.api.documents.list,
     detail ? { organizationId, projectId: detail.task.projectId } : 'skip',
   );
-  const workspaceLabels = useQuery(
+  const workspaceLabels = useCachedQuery(
     api.api.tasks.listLabels,
     detail ? { organizationId, projectId: detail.task.projectId } : 'skip',
   );
-  const projectCycles = useQuery(
+  const projectCycles = useCachedQuery(
     api.api.projects.listCycles,
     detail ? { organizationId, projectId: detail.task.projectId } : 'skip',
   );
-  const projectMilestones = useQuery(
+  const projectMilestones = useCachedQuery(
     api.api.projects.listMilestones,
     detail ? { organizationId, projectId: detail.task.projectId } : 'skip',
   );
-  const projectMembersData = useQuery(
+  const projectMembersData = useCachedQuery(
     api.api.projects.listMembers,
     detail ? { organizationId, projectId: detail.task.projectId } : 'skip',
   );
@@ -167,6 +176,8 @@ export function TaskDetailDrawer({
         taskRef: detail.task.key,
         checklist: nextItems,
       });
+    } catch (err) {
+      toast.error('Checklist update failed', formatConvexError(err, 'Permission denied.'));
     } finally {
       setChecklistBusy(false);
     }
@@ -366,10 +377,7 @@ export function TaskDetailDrawer({
                 variant="ghost"
                 color="danger.fg"
                 _hover={{ bg: 'danger.bg' }}
-                onClick={async () => {
-                  await removeTask({ organizationId, taskRef: detail.task.key });
-                  onClose();
-                }}
+                onClick={() => setConfirmDeleteOpen(true)}
               >
                 <Trash size={13} />
                 Delete
@@ -1461,22 +1469,31 @@ export function TaskDetailDrawer({
                         <Text fontSize="11.5px" fontWeight="500" color="fg.default">
                           {label.name}
                         </Text>
-                        <Box
-                          as="button"
-                          cursor="pointer"
-                          color="fg.muted"
-                          _hover={{ color: 'fg.default' }}
-                          onClick={() =>
-                            void toggleLabel({
-                              organizationId,
-                              taskRef: detail.task.key,
-                              labelId: label.id,
-                              action: 'remove',
-                            })
-                          }
-                        >
-                          <X size={10} />
-                        </Box>
+                        {canWrite ? (
+                          <chakra.button
+                            type="button"
+                            cursor="pointer"
+                            bg="transparent"
+                            border="none"
+                            p="0"
+                            display="inline-flex"
+                            alignItems="center"
+                            color="fg.muted"
+                            _hover={{ color: 'fg.default' }}
+                            onClick={() =>
+                              void toggleLabel({
+                                organizationId,
+                                taskRef: detail.task.key,
+                                labelId: label.id,
+                                action: 'remove',
+                              }).catch((err) =>
+                                toast.error('Label update failed', formatConvexError(err, 'Error')),
+                              )
+                            }
+                          >
+                            <X size={10} />
+                          </chakra.button>
+                        ) : null}
                       </HStack>
                     ))}
                   </Flex>
@@ -1704,6 +1721,30 @@ export function TaskDetailDrawer({
           </Flex>
         )}
       </Flex>
+
+      <ConfirmDialog
+        open={confirmDeleteOpen && Boolean(detail)}
+        title={`Delete ${detail?.task.key ?? 'task'}?`}
+        description={`This permanently removes “${detail?.task.title ?? ''}”, its comments, dependencies, and links.`}
+        confirmLabel="Delete Task"
+        tone="danger"
+        busy={deletingTask}
+        onCancel={() => setConfirmDeleteOpen(false)}
+        onConfirm={async () => {
+          if (!detail) return;
+          setDeletingTask(true);
+          try {
+            await removeTask({ organizationId, taskRef: detail.task.key });
+            toast.success(`Deleted ${detail.task.key}`);
+            setConfirmDeleteOpen(false);
+            onClose();
+          } catch (err) {
+            toast.error('Delete failed', formatConvexError(err, 'Could not delete task.'));
+          } finally {
+            setDeletingTask(false);
+          }
+        }}
+      />
     </Flex>
   );
 }

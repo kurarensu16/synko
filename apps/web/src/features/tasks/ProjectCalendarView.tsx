@@ -2,40 +2,35 @@ import { Box, Button, Flex, HStack, Text } from '@chakra-ui/react';
 import { api } from '@convex/_generated/api';
 import type { Id } from '@convex/_generated/dataModel';
 import { CalendarBlank, Plus } from '@phosphor-icons/react';
-import { useQuery } from 'convex/react';
 import { useMemo, useState } from 'react';
-import { MemberPresenceStrip } from '../../components/MemberPresenceStrip';
 import { TaskTimelineStrip } from '../../components/TaskTimelineStrip';
 import { nativeSelectStyle } from '../../lib/format';
+import { useCachedQuery } from '../../lib/queryCache';
 import { CreateTaskModal } from './CreateTaskModal';
 
 interface ProjectCalendarViewProps {
   organizationId: Id<'organizations'>;
   projectId: Id<'projects'>;
   projectKey?: string;
-  canInvite?: boolean;
   onOpenTask: (taskKey: string) => void;
-  onInviteClick?: () => void;
 }
 
 export function ProjectCalendarView({
   organizationId,
   projectId,
   projectKey,
-  canInvite = false,
   onOpenTask,
-  onInviteClick,
 }: ProjectCalendarViewProps) {
   const [selectedCycleId, setSelectedCycleId] = useState('');
   const [selectedMilestoneId, setSelectedMilestoneId] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
 
-  const projectCycles = useQuery(api.api.projects.listCycles, { organizationId, projectId });
-  const projectMilestones = useQuery(api.api.projects.listMilestones, {
+  const projectCycles = useCachedQuery(api.api.projects.listCycles, { organizationId, projectId });
+  const projectMilestones = useCachedQuery(api.api.projects.listMilestones, {
     organizationId,
     projectId,
   });
-  const taskData = useQuery(api.api.tasks.listByProject, {
+  const taskData = useCachedQuery(api.api.tasks.listByProject, {
     organizationId,
     projectId,
     ...(selectedCycleId ? { cycleId: selectedCycleId as Id<'cycles'> } : {}),
@@ -48,25 +43,14 @@ export function ProjectCalendarView({
     [projectCycles],
   );
 
-  const lastUpdatedAt = useMemo(() => {
-    const tasks = taskData?.tasks ?? [];
-    if (tasks.length === 0) return null;
-    return tasks.reduce((max, t) => Math.max(max, t.updatedAt), 0);
-  }, [taskData]);
-
   return (
     <Box p="24px" flex="1" overflowY="auto">
       <Flex justify="space-between" align="center" mb="18px" gap="12px" wrap="wrap">
-        <HStack gap="10px">
-          <CalendarBlank size={20} />
-          <Box>
-            <Text fontSize="20px" fontWeight="600" letterSpacing="-0.02em" lineHeight="24px">
-              Task Calendar
-            </Text>
-            <Text fontSize="13px" color="fg.secondary">
-              Schedule overview across start dates, due dates, cycles, and release milestones.
-            </Text>
-          </Box>
+        <HStack gap="8px">
+          <CalendarBlank size={18} />
+          <Text fontSize="20px" fontWeight="600" letterSpacing="-0.02em" lineHeight="24px">
+            Task Calendar
+          </Text>
         </HStack>
 
         <HStack gap="8px" wrap="wrap">
@@ -99,14 +83,6 @@ export function ProjectCalendarView({
               ))}
             </select>
           ) : null}
-
-          <MemberPresenceStrip
-            organizationId={organizationId}
-            projectId={projectId}
-            lastUpdatedAt={lastUpdatedAt}
-            canInvite={canInvite}
-            onInviteClick={onInviteClick}
-          />
 
           <Button
             size="xs"

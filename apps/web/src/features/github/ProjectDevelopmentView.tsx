@@ -1,22 +1,25 @@
 import { Box, Button, Flex, HStack, Input, Text, VStack } from '@chakra-ui/react';
 import { GitBranch, Link } from '@phosphor-icons/react';
 import type { PrState } from '@synko/shared';
-import { useMutation, useQuery } from 'convex/react';
+import { useMutation } from 'convex/react';
 import { useState } from 'react';
 import { api } from '@convex/_generated/api';
 import type { Id } from '@convex/_generated/dataModel';
 import { GitHubCommitIcon, GitHubPrIcon } from '../../components/icons/GitHubIcons';
 import { formatRelativeTime } from '../../lib/format';
+import { useCachedQuery } from '../../lib/queryCache';
 
 interface ProjectDevelopmentViewProps {
   organizationId: Id<'organizations'>;
   projectId: Id<'projects'>;
+  canWrite?: boolean;
   onOpenTask: (taskKey: string) => void;
 }
 
 export function ProjectDevelopmentView({
   organizationId,
   projectId,
+  canWrite: _canWrite = true,
   onOpenTask,
 }: ProjectDevelopmentViewProps) {
   const [tab, setTab] = useState<'prs' | 'commits'>('prs');
@@ -25,13 +28,13 @@ export function ProjectDevelopmentView({
   const [taskKeyInput, setTaskKeyInput] = useState('');
   const [linkError, setLinkError] = useState<string | null>(null);
 
-  const repos = useQuery(api.api.github.listProjectRepos, { organizationId, projectId });
-  const prs = useQuery(api.api.github.listProjectPullRequests, {
+  const repos = useCachedQuery(api.api.github.listProjectRepos, { organizationId, projectId });
+  const prs = useCachedQuery(api.api.github.listProjectPullRequests, {
     organizationId,
     projectId,
     ...(prFilter !== 'all' ? { state: prFilter } : {}),
   });
-  const commits = useQuery(api.api.github.listProjectCommits, {
+  const commits = useCachedQuery(api.api.github.listProjectCommits, {
     organizationId,
     projectId,
     limit: 40,
@@ -40,15 +43,10 @@ export function ProjectDevelopmentView({
 
   return (
     <Box p="28px" maxW="1120px">
-      <Flex justify="space-between" align="center" mb="20px">
-        <Box>
-          <Text fontSize="22px" fontWeight="600" letterSpacing="-0.02em">
-            Development Activity
-          </Text>
-          <Text fontSize="14px" color="fg.secondary" mt="2px">
-            Connected GitHub repositories, pull requests, and commits linked to project tasks.
-          </Text>
-        </Box>
+      <Flex justify="space-between" align="center" mb="18px">
+        <Text fontSize="22px" fontWeight="600" letterSpacing="-0.02em">
+          Development
+        </Text>
       </Flex>
 
       {/* Connected Repos Strip */}
@@ -83,7 +81,7 @@ export function ProjectDevelopmentView({
                 borderColor="border.subtle"
               >
                 <HStack gap="8px">
-                  <GitBranch size={14} color="#9A9CA5" />
+                  <GitBranch size={14} color="var(--chakra-colors-fg-muted)" />
                   <a
                     href={repo.htmlUrl}
                     target="_blank"

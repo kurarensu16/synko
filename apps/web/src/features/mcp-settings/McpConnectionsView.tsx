@@ -32,15 +32,18 @@ import {
   type McpTokenScope,
   type OrgRole,
 } from '@synko/shared';
-import { useMutation, useQuery } from 'convex/react';
-import { useMemo, useState, type FormEvent } from 'react';
+import { useMutation } from 'convex/react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { ActorBadge } from '../../components/ActorBadge';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { useToast } from '../../components/ToastProvider';
 import {
   formatActivitySummary,
   formatConvexError,
   formatRelativeTime,
   nativeSelectStyle,
 } from '../../lib/format';
+import { useCachedQuery } from '../../lib/queryCache';
 
 export interface McpProjectContext {
   id: Id<'projects'>;
@@ -145,20 +148,36 @@ export function McpConnectionsView({
   projectContext,
   embedded = false,
 }: McpConnectionsViewProps) {
-  const isProjectMode = Boolean(projectContext);
+  const toast = useToast();
 
-  const info = useQuery(api.api.mcpTokens.getConnectionInfo, { organizationId });
-  const tokens = useQuery(api.api.mcpTokens.list, {
+  const info = useCachedQuery(api.api.mcpTokens.getConnectionInfo, { organizationId });
+  const tokens = useCachedQuery(api.api.mcpTokens.list, {
     organizationId,
     ...(projectContext ? { projectId: projectContext.id } : {}),
   });
-  const projects = useQuery(api.api.projects.list, { organizationId });
-  const agentActivity = useQuery(api.api.activity.listWorkspace, {
-    organizationId,
-    ...(projectContext ? { projectId: projectContext.id } : {}),
-    actorType: 'agent',
-    limit: 12,
-  });
+  const projects = useCachedQuery(api.api.projects.list, { organizationId });
+  const projectAgentActivity = useCachedQuery(
+    api.api.activity.listByProject,
+    projectContext
+      ? {
+          organizationId,
+          projectId: projectContext.id,
+          actorType: 'agent',
+          limit: 12,
+        }
+      : 'skip',
+  );
+  const workspaceAgentActivity = useCachedQuery(
+    api.api.activity.listWorkspace,
+    !projectContext
+      ? {
+          organizationId,
+          actorType: 'agent',
+          limit: 12,
+        }
+      : 'skip',
+  );
+  const agentActivity = projectContext ? projectAgentActivity : workspaceAgentActivity;
 
   const createToken = useMutation(api.api.mcpTokens.create);
   const revokeToken = useMutation(api.api.mcpTokens.revoke);
@@ -166,6 +185,11 @@ export function McpConnectionsView({
   const [clientTab, setClientTab] = useState<ClientTab>('cursor');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const [showCapabilities, setShowCapabilities] = useState(false);
+  const [setupExpandedOverride, setSetupExpandedOverride] = useState<boolean | null>(null);
+  const [revokeTarget, setRevokeTarget] = useState<{ id: Id<'mcpTokens'>; name: string } | null>(
+    null,
+  );
+  const [revoking, setRevoking] = useState(false);
 
   // Create Token modal & inline quick-setup state
   const [modalOpen, setModalOpen] = useState(false);
@@ -502,9 +526,26 @@ export function McpConnectionsView({
     }
   };
 
+  // Close Create Token modal on Escape
+  useEffect(() => {
+    if (!modalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setModalOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [modalOpen]);
+
   const activeTokens = (tokens ?? []).filter(
     (t) => t.revokedAt === null && (!t.expiresAt || t.expiresAt > Date.now()),
   );
+  const showSetupGuide =
+    setupExpandedOverride !== null
+      ? setupExpandedOverride
+      : Boolean(createdSecret) || activeTokens.length === 0;
 
   return (
     <Box p={embedded ? '0' : '28px'} maxW={embedded ? '100%' : '1060px'}>
@@ -607,7 +648,7 @@ export function McpConnectionsView({
         </Box>
       ) : null}
 
-      {/* Guided 3-Step Setup Card */}
+      {/* Guided 3-Step Setup Card (auto-collapses once active keys exist, expandable anytime) */}
       <Box
         mb="20px"
         p="16px"
@@ -616,21 +657,29 @@ export function McpConnectionsView({
         borderColor="border.subtle"
         borderRadius="md"
       >
-        <Flex justify="space-between" align="center" gap="10px" wrap="wrap" mb="14px">
-          <Box>
-            <Text fontSize="13.5px" fontWeight="600" color="fg.default">
-              Quick Setup Guide (3 Steps)
-            </Text>
-            <Text fontFamily="mono" fontSize="11px" color="fg.muted" mt="1px">
-              Streamable HTTP · {toolCount} Tools · {resourceCount} Resources · {promptCount}{' '}
-              Prompts
-            </Text>
-          </Box>
-          <HStack gap="6px">
+        <Flex
+          justify="space-between"
+          align="center"
+          gap="10px"
+          wrap="wrap"
+          mb={showSetupGuide ? '14px' : '0'}
+        >
+          <HStack gap="8px">
+            <Box>
+              <Text fontSize="13.5px" fontWeight="600" color="fg.default">
+                Setup Guide &amp; Connection Tester
+              </Text>
+              <Text fontFamily="mono" fontSize="11px" color="fg.muted" mt="1px">
+                Streamable HTTP · {toolCount} Tools · {resourceCount} Resources · {promptCount}{' '}
+                Prompts
+              </Text>
+            </Box>
+          </HStack>
+          <HStack gap="6px" wrap="wrap">
             <Input
               readOnly
               h="28px"
-              w={{ base: '220px', md: '300px' }}
+              w={{ base: '200px', md: '280px' }}
               fontFamily="mono"
               fontSize="11.5px"
               value={endpoint}
@@ -644,9 +693,19 @@ export function McpConnectionsView({
               {copiedId === 'endpoint' ? <Check size={12} /> : <Copy size={12} />}
               {copiedId === 'endpoint' ? 'Copied' : 'URL'}
             </Button>
+            <Button
+              size="xs"
+              h="28px"
+              variant="ghost"
+              onClick={() => setSetupExpandedOverride(!showSetupGuide)}
+            >
+              {showSetupGuide ? <CaretDown size={13} /> : <CaretRight size={13} />}
+              {showSetupGuide ? 'Hide Guide' : 'Show Setup'}
+            </Button>
           </HStack>
         </Flex>
 
+        {showSetupGuide ? (
         <VStack align="stretch" gap="14px">
           {/* Step 1 */}
           <Flex
@@ -687,27 +746,17 @@ export function McpConnectionsView({
                   <Text as="span" color="fg.default" fontWeight="500">
                     Draft Agent
                   </Text>{' '}
-                  so your AI can read everything and propose tasks safely into Agent Drafts.
+                  so your AI proposes tasks safely into Agent Drafts.
                 </Text>
               </Box>
             </HStack>
-            <Button
-              size="xs"
-              h="28px"
-              variant={createdSecret ? 'outline' : 'solid'}
-              bg={createdSecret ? 'bg.surface' : 'accent.solid'}
-              color={createdSecret ? 'fg.default' : '#FFFFFF'}
-              _hover={{ bg: createdSecret ? 'bg.surface.hover' : 'accent.hover' }}
-              onClick={() => {
-                setCreateError(null);
-                setSelectedScopes(defaultScopes);
-                setSelectedProjectId(projectContext?.id ?? 'all');
-                setModalOpen(true);
-              }}
-            >
-              <Key size={13} />
-              {createdSecret ? 'Mint Another Key' : 'Generate Token'}
-            </Button>
+            <Text fontFamily="mono" fontSize="11px" color="fg.muted">
+              {createdSecret
+                ? 'Token ready below'
+                : activeTokens.length > 0
+                  ? `${activeTokens.length} active`
+                  : 'Click “New Key” above'}
+            </Text>
           </Flex>
 
           {/* Step 2 */}
@@ -970,6 +1019,7 @@ export function McpConnectionsView({
             </SimpleGrid>
           </Box>
         </VStack>
+        ) : null}
       </Box>
 
       {/* Collapsible Capability Reference ("What can my AI do?") */}
@@ -1206,7 +1256,7 @@ export function McpConnectionsView({
                         variant="ghost"
                         color="danger.fg"
                         _hover={{ bg: 'danger.bg' }}
-                        onClick={() => void revokeToken({ organizationId, tokenId: tok.id })}
+                        onClick={() => setRevokeTarget({ id: tok.id, name: tok.name })}
                       >
                         <Trash size={13} />
                         Revoke
@@ -1517,6 +1567,28 @@ export function McpConnectionsView({
           </Box>
         </Flex>
       ) : null}
+      <ConfirmDialog
+        open={Boolean(revokeTarget)}
+        title={`Revoke “${revokeTarget?.name ?? ''}”?`}
+        description="Any AI client using this Bearer key will immediately receive 401 Unauthorized on its next request."
+        confirmLabel="Revoke Token"
+        tone="danger"
+        busy={revoking}
+        onCancel={() => setRevokeTarget(null)}
+        onConfirm={async () => {
+          if (!revokeTarget) return;
+          setRevoking(true);
+          try {
+            await revokeToken({ organizationId, tokenId: revokeTarget.id });
+            toast.success('MCP token revoked');
+            setRevokeTarget(null);
+          } catch (err) {
+            toast.error('Revoke failed', formatConvexError(err, 'Could not revoke token.'));
+          } finally {
+            setRevoking(false);
+          }
+        }}
+      />
     </Box>
   );
 }

@@ -9,11 +9,13 @@ import {
   Tray,
   UserCircle,
 } from '@phosphor-icons/react';
-import { useMutation, useQuery } from 'convex/react';
+import { useMutation } from 'convex/react';
 import { useState } from 'react';
 import { ActorBadge } from '../../components/ActorBadge';
+import { useToast } from '../../components/ToastProvider';
 import { GitHubPrIcon } from '../../components/icons/GitHubIcons';
-import { formatRelativeTime } from '../../lib/format';
+import { formatConvexError, formatRelativeTime } from '../../lib/format';
+import { useCachedQuery } from '../../lib/queryCache';
 
 interface InboxViewProps {
   organizationId: Id<'organizations'>;
@@ -22,8 +24,9 @@ interface InboxViewProps {
 }
 
 export function InboxView({ organizationId, onOpenTask, onOpenDrafts }: InboxViewProps) {
+  const toast = useToast();
   const [unreadOnly, setUnreadOnly] = useState(false);
-  const inbox = useQuery(api.api.activity.listInbox, {
+  const inbox = useCachedQuery(api.api.activity.listInbox, {
     organizationId,
     unreadOnly,
     limit: 60,
@@ -37,31 +40,25 @@ export function InboxView({ organizationId, onOpenTask, onOpenDrafts }: InboxVie
 
   return (
     <Box p="28px" maxW="960px">
-      <Flex justify="space-between" align="flex-start" mb="22px" gap="12px" wrap="wrap">
-        <Box>
-          <HStack gap="10px" mb="4px">
-            <Text fontSize="22px" fontWeight="600" letterSpacing="-0.02em">
-              Inbox
-            </Text>
-            <Text
-              fontFamily="mono"
-              fontSize="12px"
-              px="8px"
-              py="2px"
-              borderRadius="full"
-              bg={unreadCount > 0 ? 'accent.subtle' : 'bg.surface'}
-              border="1px solid"
-              borderColor={unreadCount > 0 ? 'accent.solid' : 'border.subtle'}
-              color={unreadCount > 0 ? 'accent.solid' : 'fg.muted'}
-            >
-              {unreadCount} unread
-            </Text>
-          </HStack>
-          <Text fontSize="14px" color="fg.secondary">
-            Actionable updates only: assignments, agent comments, Agent Drafts, and merged PR
-            reminders.
+      <Flex justify="space-between" align="center" mb="20px" gap="12px" wrap="wrap">
+        <HStack gap="10px">
+          <Text fontSize="22px" fontWeight="600" letterSpacing="-0.02em">
+            Inbox
           </Text>
-        </Box>
+          <Text
+            fontFamily="mono"
+            fontSize="12px"
+            px="8px"
+            py="2px"
+            borderRadius="full"
+            bg={unreadCount > 0 ? 'accent.subtle' : 'bg.surface'}
+            border="1px solid"
+            borderColor={unreadCount > 0 ? 'accent.solid' : 'border.subtle'}
+            color={unreadCount > 0 ? 'accent.solid' : 'fg.muted'}
+          >
+            {unreadCount} unread
+          </Text>
+        </HStack>
 
         <HStack gap="8px">
           <HStack
@@ -96,7 +93,11 @@ export function InboxView({ organizationId, onOpenTask, onOpenDrafts }: InboxVie
             <Button
               size="xs"
               variant="outline"
-              onClick={() => void markAllRead({ organizationId })}
+              onClick={() =>
+                void markAllRead({ organizationId }).catch((err) =>
+                  toast.error('Failed', formatConvexError(err, 'Could not mark notifications read.')),
+                )
+              }
             >
               <Checks size={14} />
               Mark all read
@@ -181,7 +182,7 @@ export function InboxView({ organizationId, onOpenTask, onOpenDrafts }: InboxVie
                     ) : n.type === 'task_commented' ? (
                       <ChatCircle size={16} />
                     ) : n.type === 'draft_proposed' ? (
-                      <Tray size={16} color="#14B8A6" />
+                      <Tray size={16} color="var(--chakra-colors-agent-tint)" />
                     ) : (
                       <GitHubPrIcon state="merged" size={16} />
                     )}

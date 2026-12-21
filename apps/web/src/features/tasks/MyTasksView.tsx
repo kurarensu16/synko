@@ -2,32 +2,27 @@ import { Box, Button, Flex, HStack, Text, VStack } from '@chakra-ui/react';
 import { api } from '@convex/_generated/api';
 import type { Id } from '@convex/_generated/dataModel';
 import { CalendarBlank, ChatCircle, CheckSquare, GitBranch } from '@phosphor-icons/react';
-import { useQuery } from 'convex/react';
 import { useMemo, useState } from 'react';
-import { MemberPresenceStrip } from '../../components/MemberPresenceStrip';
 import { TaskTimelineStrip } from '../../components/TaskTimelineStrip';
 import { PriorityIcon } from '../../components/icons/PriorityIcon';
 import { StatusIcon } from '../../components/icons/StatusIcon';
+import { useCachedQuery } from '../../lib/queryCache';
 
 interface MyTasksViewProps {
   organizationId: Id<'organizations'>;
-  canInvite: boolean;
   onOpenTask: (taskKey: string) => void;
   onOpenProject: (projectId: Id<'projects'>) => void;
-  onInviteClick: () => void;
 }
 
 export function MyTasksView({
   organizationId,
-  canInvite,
   onOpenTask,
   onOpenProject,
-  onInviteClick,
 }: MyTasksViewProps) {
   const [includeCompleted, setIncludeCompleted] = useState(false);
   const [viewMode, setViewMode] = useState<'list' | 'calendar'>('list');
 
-  const tasks = useQuery(api.api.tasks.listMine, {
+  const tasks = useCachedQuery(api.api.tasks.listMine, {
     organizationId,
     includeCompleted,
   });
@@ -67,39 +62,28 @@ export function MyTasksView({
     ].filter((g) => g.items.length > 0);
   }, [tasks, todayIso, includeCompleted]);
 
-  const lastUpdatedAt = useMemo(() => {
-    const list = tasks ?? [];
-    if (list.length === 0) return null;
-    return list.reduce((max, t) => Math.max(max, t.updatedAt), 0);
-  }, [tasks]);
-
   return (
     <Box p="28px" maxW="1120px">
       {/* Header */}
-      <Flex justify="space-between" align="flex-start" mb="20px" gap="12px" wrap="wrap">
-        <Box>
-          <HStack gap="10px" mb="4px">
-            <Text fontSize="22px" fontWeight="600" letterSpacing="-0.02em">
-              My Tasks
-            </Text>
-            <Text
-              fontFamily="mono"
-              fontSize="12px"
-              px="8px"
-              py="2px"
-              borderRadius="full"
-              bg="bg.surface"
-              border="1px solid"
-              borderColor="border.subtle"
-              color="fg.muted"
-            >
-              {tasks ? `${tasks.length} assigned` : 'Loading…'}
-            </Text>
-          </HStack>
-          <Text fontSize="14px" color="fg.secondary">
-            Every task assigned to you across all projects in this workspace.
+      <Flex justify="space-between" align="center" mb="20px" gap="12px" wrap="wrap">
+        <HStack gap="10px">
+          <Text fontSize="22px" fontWeight="600" letterSpacing="-0.02em">
+            My Tasks
           </Text>
-        </Box>
+          <Text
+            fontFamily="mono"
+            fontSize="12px"
+            px="8px"
+            py="2px"
+            borderRadius="full"
+            bg="bg.surface"
+            border="1px solid"
+            borderColor="border.subtle"
+            color="fg.muted"
+          >
+            {tasks ? `${tasks.length} assigned` : 'Loading…'}
+          </Text>
+        </HStack>
 
         <HStack gap="10px" wrap="wrap">
           <HStack
@@ -143,12 +127,6 @@ export function MyTasksView({
             <CheckSquare size={13} />
             Show completed
           </Button>
-          <MemberPresenceStrip
-            organizationId={organizationId}
-            lastUpdatedAt={lastUpdatedAt}
-            canInvite={canInvite}
-            onInviteClick={onInviteClick}
-          />
         </HStack>
       </Flex>
 

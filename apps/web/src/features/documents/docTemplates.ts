@@ -216,3 +216,80 @@ export function extractChecklistMarkdown(content: string): {
 
   return { checklistCount, markdown: out.join('\n') };
 }
+
+/**
+ * Counts total and completed GFM task-list checkboxes outside fenced code blocks.
+ */
+export function getMarkdownChecklistStats(content: string): { total: number; checked: number } {
+  const lines = content.split(/\r?\n/);
+  let inFence = false;
+  let total = 0;
+  let checked = 0;
+
+  for (const line of lines) {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+      inFence = !inFence;
+      continue;
+    }
+    if (inFence) continue;
+
+    const match = /^\s*[-*+]\s+\[([ xX])\]\s+/.exec(line);
+    if (match?.[1]) {
+      total++;
+      if (match[1].toLowerCase() === 'x') checked++;
+    }
+  }
+
+  return { total, checked };
+}
+
+/**
+ * Toggles the Nth (0-based) GFM checklist checkbox outside fenced code blocks.
+ */
+export function toggleMarkdownCheckbox(content: string, targetIndex: number): string {
+  const lines = content.split(/\r?\n/);
+  let inFence = false;
+  let idx = 0;
+
+  const updated = lines.map((line) => {
+    const trimmed = line.trim();
+    if (trimmed.startsWith('```') || trimmed.startsWith('~~~')) {
+      inFence = !inFence;
+      return line;
+    }
+    if (inFence) return line;
+
+    const match = /^(\s*[-*+]\s+\[)([ xX])(\]\s+.*)$/.exec(line);
+    if (!match) return line;
+
+    const currentIndex = idx++;
+    if (currentIndex !== targetIndex) return line;
+    const nextMark = match[2]!.toLowerCase() === 'x' ? ' ' : 'x';
+    return `${match[1]}${nextMark}${match[3]}`;
+  });
+
+  return updated.join('\n');
+}
+
+/**
+ * Extracts a clean document title from the first Markdown H1/H2 heading (or first non-empty line).
+ */
+export function extractTitleFromMarkdown(content: string): string {
+  const h1 = /^#\s+(.+)$/m.exec(content);
+  if (h1?.[1]) {
+    return h1[1].replace(/[#*_`~]/g, '').trim().slice(0, 200);
+  }
+  const h2 = /^##\s+(.+)$/m.exec(content);
+  if (h2?.[1]) {
+    return h2[1].replace(/[#*_`~]/g, '').trim().slice(0, 200);
+  }
+  return '';
+}
+
+export function getDocumentReadingStats(content: string): { words: number; minutes: number } {
+  const cleaned = content.replace(/```[\s\S]*?```/g, ' ').trim();
+  if (!cleaned) return { words: 0, minutes: 0 };
+  const words = cleaned.split(/\s+/).filter(Boolean).length;
+  return { words, minutes: Math.max(1, Math.ceil(words / 220)) };
+}

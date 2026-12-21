@@ -90,7 +90,7 @@ export function CommandPalette({ open, onClose, items }: CommandPaletteProps) {
           borderColor="border.subtle"
           gap="8px"
         >
-          <MagnifyingGlass size={15} color="#9A9CA5" />
+          <MagnifyingGlass size={15} color="var(--chakra-colors-fg-muted)" />
           <Input
             autoFocus
             variant="subtle"

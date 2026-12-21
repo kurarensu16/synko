@@ -7,7 +7,6 @@ import {
   Plus,
   Tray,
 } from '@phosphor-icons/react';
-import { useQuery } from 'convex/react';
 import { useMemo, useState } from 'react';
 import { api } from '@convex/_generated/api';
 import type { Id } from '@convex/_generated/dataModel';
@@ -17,6 +16,7 @@ import {
   formatActivitySummary,
   formatRelativeTime,
 } from '../../lib/format';
+import { useCachedQuery } from '../../lib/queryCache';
 import { CreateProjectModal } from './CreateProjectModal';
 
 interface WorkspaceOverviewProps {
@@ -80,9 +80,9 @@ export function WorkspaceOverview({
   onOpenActivity,
   onInviteClick,
 }: WorkspaceOverviewProps) {
-  const projects = useQuery(api.api.projects.list, { organizationId });
-  const myTasks = useQuery(api.api.tasks.listMine, { organizationId });
-  const activity = useQuery(api.api.activity.listWorkspace, { organizationId, limit: 10 });
+  const projects = useCachedQuery(api.api.projects.list, { organizationId });
+  const myTasks = useCachedQuery(api.api.tasks.listMine, { organizationId });
+  const activity = useCachedQuery(api.api.activity.listWorkspace, { organizationId, limit: 10 });
 
   const [creating, setCreating] = useState(false);
 

@@ -5,6 +5,8 @@ import { StrictMode } from 'react';
 import { createRoot } from 'react-dom/client';
 import { api } from '@convex/_generated/api';
 import { App } from './App';
+import { AppErrorBoundary } from './components/AppErrorBoundary';
+import { ToastProvider } from './components/ToastProvider';
 import { ColorModeProvider } from './theme/ColorModeContext';
 import { system } from './theme/system';
 
@@ -19,16 +21,20 @@ createRoot(document.getElementById('root')!).render(
   <StrictMode>
     <ColorModeProvider>
       <ChakraProvider value={system}>
-        <ConvexAuthProvider
-          client={convex}
-          api={{
-            refreshSession: api.auth.refreshSession,
-            signOut: api.auth.signOut,
-            isAuthenticated: api.auth.isAuthenticated,
-          }}
-        >
-          <App />
-        </ConvexAuthProvider>
+        <ToastProvider>
+          <AppErrorBoundary scopeLabel="Synko">
+            <ConvexAuthProvider
+              client={convex}
+              api={{
+                refreshSession: api.auth.refreshSession,
+                signOut: api.auth.signOut,
+                isAuthenticated: api.auth.isAuthenticated,
+              }}
+            >
+              <App />
+            </ConvexAuthProvider>
+          </AppErrorBoundary>
+        </ToastProvider>
       </ChakraProvider>
     </ColorModeProvider>
   </StrictMode>,

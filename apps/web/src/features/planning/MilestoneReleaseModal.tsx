@@ -12,7 +12,7 @@ import {
   X,
 } from '@phosphor-icons/react';
 import { useMutation, useQuery } from 'convex/react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { MarkdownRenderer } from '../../components/MarkdownRenderer';
 import { formatConvexError } from '../../lib/format';
 
@@ -65,6 +65,18 @@ export function MilestoneReleaseModal({
   const [publishing, setPublishing] = useState(false);
   const [publishError, setPublishError] = useState<string | null>(null);
   const [publishedDocId, setPublishedDocId] = useState<Id<'documents'> | null>(null);
+
+  useEffect(() => {
+    if (!milestoneId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [milestoneId, onClose]);
 
   if (!milestoneId) return null;
 

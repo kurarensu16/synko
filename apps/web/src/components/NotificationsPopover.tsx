@@ -193,7 +193,7 @@ export function NotificationsPopover({
                     ) : n.type === 'task_commented' ? (
                       <ChatCircle size={15} />
                     ) : n.type === 'draft_proposed' ? (
-                      <Tray size={15} color="#14B8A6" />
+                      <Tray size={15} color="var(--chakra-colors-agent-tint)" />
                     ) : (
                       <GitHubPrIcon state="merged" size={15} />
                     )}

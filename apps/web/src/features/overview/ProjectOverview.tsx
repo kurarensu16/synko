@@ -15,7 +15,7 @@ import {
   WarningCircle,
 } from '@phosphor-icons/react';
 import type { ProjectStatus } from '@synko/shared';
-import { useMutation, useQuery } from 'convex/react';
+import { useMutation } from 'convex/react';
 import { useEffect, useMemo, useState } from 'react';
 import { ActorBadge } from '../../components/ActorBadge';
 import { AgentPlaybooksBar } from '../../components/AgentPlaybooksBar';
@@ -28,6 +28,7 @@ import {
   formatRelativeTime,
   nativeSelectStyle,
 } from '../../lib/format';
+import { useCachedQuery } from '../../lib/queryCache';
 
 interface ProjectOverviewProps {
   organizationId: Id<'organizations'>;
@@ -96,12 +97,12 @@ export function ProjectOverview({
   onConnectMcp,
   onNavigateTab,
 }: ProjectOverviewProps) {
-  const brief = useQuery(api.api.reporting.getProjectBrief, { organizationId, projectId });
-  const report = useQuery(api.api.reporting.getProjectReport, { organizationId, projectId });
-  const blockers = useQuery(api.api.dependencies.listBlockers, { organizationId, projectId });
-  const cycles = useQuery(api.api.projects.listCycles, { organizationId, projectId });
-  const milestones = useQuery(api.api.projects.listMilestones, { organizationId, projectId });
-  const tasksData = useQuery(api.api.tasks.listByProject, {
+  const brief = useCachedQuery(api.api.reporting.getProjectBrief, { organizationId, projectId });
+  const report = useCachedQuery(api.api.reporting.getProjectReport, { organizationId, projectId });
+  const blockers = useCachedQuery(api.api.dependencies.listBlockers, { organizationId, projectId });
+  const cycles = useCachedQuery(api.api.projects.listCycles, { organizationId, projectId });
+  const milestones = useCachedQuery(api.api.projects.listMilestones, { organizationId, projectId });
+  const tasksData = useCachedQuery(api.api.tasks.listByProject, {
     organizationId,
     projectId,
     limit: 100,

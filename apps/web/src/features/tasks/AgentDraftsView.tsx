@@ -9,12 +9,14 @@ import {
   Tray,
   X,
 } from '@phosphor-icons/react';
-import { useMutation, useQuery } from 'convex/react';
+import { useMutation } from 'convex/react';
 import { useState } from 'react';
 import { ActorBadge } from '../../components/ActorBadge';
+import { useToast } from '../../components/ToastProvider';
 import { PriorityIcon } from '../../components/icons/PriorityIcon';
 import { StatusIcon } from '../../components/icons/StatusIcon';
-import { formatRelativeTime } from '../../lib/format';
+import { formatConvexError, formatRelativeTime } from '../../lib/format';
+import { useCachedQuery } from '../../lib/queryCache';
 
 interface AgentDraftsViewProps {
   organizationId: Id<'organizations'>;
@@ -29,7 +31,8 @@ export function AgentDraftsView({
   onOpenTask,
   onOpenMcpSettings,
 }: AgentDraftsViewProps) {
-  const draftsData = useQuery(api.api.tasks.listByProject, {
+  const toast = useToast();
+  const draftsData = useCachedQuery(api.api.tasks.listByProject, {
     organizationId,
     projectId,
     status: ['draft'],
@@ -74,6 +77,8 @@ export function AgentDraftsView({
         decision,
       });
       setSelectedKeys([]);
+    } catch (err) {
+      toast.error('Batch review failed', formatConvexError(err, 'Permission denied.'));
     } finally {
       setBulkBusy(false);
     }
@@ -86,6 +91,8 @@ export function AgentDraftsView({
     setBusyKey(taskKey);
     try {
       await reviewDraft({ organizationId, taskRef: taskKey, decision });
+    } catch (err) {
+      toast.error('Review failed', formatConvexError(err, 'Could not update draft.'));
     } finally {
       setBusyKey(null);
     }
@@ -95,6 +102,8 @@ export function AgentDraftsView({
     setBulkBusy(true);
     try {
       await approveAllDrafts({ organizationId, projectId, targetStatus });
+    } catch (err) {
+      toast.error('Approve all failed', formatConvexError(err, 'Could not approve drafts.'));
     } finally {
       setBulkBusy(false);
     }

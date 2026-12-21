@@ -12,10 +12,11 @@ import {
   Warning,
 } from '@phosphor-icons/react';
 import type { ProjectHealth } from '@synko/shared';
-import { useMutation, useQuery } from 'convex/react';
-import { useState, type FormEvent } from 'react';
+import { useMutation } from 'convex/react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { ActorBadge } from '../../components/ActorBadge';
 import { formatConvexError, formatRelativeTime, nativeSelectStyle } from '../../lib/format';
+import { useCachedQuery } from '../../lib/queryCache';
 
 export const HEALTH_META: Record<
   ProjectHealth,
@@ -83,8 +84,8 @@ export function ProjectLifecyclePanels({
   stats,
   onOpenDocument,
 }: ProjectLifecyclePanelsProps) {
-  const updates = useQuery(api.api.projects.listUpdates, { organizationId, projectId, limit: 8 });
-  const membersData = useQuery(api.api.projects.listMembers, { organizationId, projectId });
+  const updates = useCachedQuery(api.api.projects.listUpdates, { organizationId, projectId, limit: 8 });
+  const membersData = useCachedQuery(api.api.projects.listMembers, { organizationId, projectId });
 
   const updateProject = useMutation(api.api.projects.update);
   const updateGoals = useMutation(api.api.projects.updateGoals);
@@ -106,6 +107,18 @@ export function ProjectLifecyclePanels({
 
   // Guided Closure modal state
   const [closeOpen, setCloseOpen] = useState(false);
+
+  useEffect(() => {
+    if (!closeOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setCloseOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [closeOpen]);
   const [lessonsLearned, setLessonsLearned] = useState('');
   const [generateRetro, setGenerateRetro] = useState(true);
   const [closeBusy, setCloseBusy] = useState(false);

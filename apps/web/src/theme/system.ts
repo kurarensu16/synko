@@ -20,6 +20,18 @@ const buttonRecipe = defineRecipe({
         color: 'fg.default',
         _hover: { bg: 'bg.surface.hover' },
       },
+      primary: {
+        bg: 'accent.solid',
+        color: '#FFFFFF',
+        _hover: { bg: 'accent.hover' },
+      },
+      danger: {
+        bg: 'danger.bg',
+        color: 'danger.fg',
+        borderWidth: '1px',
+        borderColor: 'danger.border',
+        _hover: { bg: 'priority.urgent', color: '#FFFFFF', borderColor: 'priority.urgent' },
+      },
       outline: {
         bg: 'bg.surface',
         color: 'fg.default',

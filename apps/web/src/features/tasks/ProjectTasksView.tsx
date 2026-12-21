@@ -20,13 +20,15 @@ import {
   X,
 } from '@phosphor-icons/react';
 import type { TaskStatus, TaskType } from '@synko/shared';
-import { useMutation, useQuery } from 'convex/react';
+import { useMutation } from 'convex/react';
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { CompactAvatar, MemberPresenceStrip } from '../../components/MemberPresenceStrip';
+import { CompactAvatar } from '../../components/MemberPresenceStrip';
+import { useToast } from '../../components/ToastProvider';
 import { GitHubPrIcon } from '../../components/icons/GitHubIcons';
 import { PriorityIcon } from '../../components/icons/PriorityIcon';
 import { StatusIcon } from '../../components/icons/StatusIcon';
-import { nativeSelectStyle } from '../../lib/format';
+import { formatConvexError, nativeSelectStyle } from '../../lib/format';
+import { useCachedQuery } from '../../lib/queryCache';
 import { CreateTaskModal } from './CreateTaskModal';
 import { ImportTasksModal } from './ImportTasksModal';
 
@@ -153,11 +155,9 @@ interface ProjectTasksViewProps {
   projectKey?: string;
   currentProfileId?: Id<'profiles'> | null;
   canWrite?: boolean;
-  canInvite?: boolean;
   initialCycleId?: Id<'cycles'> | null;
   initialMilestoneId?: Id<'milestones'> | null;
   onOpenTask: (taskKey: string) => void;
-  onInviteClick?: () => void;
   createOpen: boolean;
   onOpenCreate: () => void;
   onCloseCreate: () => void;
@@ -169,16 +169,21 @@ export function ProjectTasksView({
   projectKey,
   currentProfileId = null,
   canWrite = true,
-  canInvite = false,
   initialCycleId,
   initialMilestoneId,
   onOpenTask,
-  onInviteClick,
   createOpen,
   onOpenCreate,
   onCloseCreate,
 }: ProjectTasksViewProps) {
-  const [viewMode, setViewMode] = useState<'board' | 'list'>('board');
+  const toast = useToast();
+  const [viewMode, setViewMode] = useState<'board' | 'list'>(() => {
+    try {
+      return window.localStorage.getItem('synko.boardViewMode') === 'list' ? 'list' : 'board';
+    } catch {
+      return 'board';
+    }
+  });
   const [search, setSearch] = useState('');
   const [selectedStatuses, setSelectedStatuses] = useState<TaskStatus[]>([]);
   const [selectedTypes, setSelectedTypes] = useState<TaskType[]>([]);
@@ -205,6 +210,14 @@ export function ProjectTasksView({
 
   useEffect(() => {
     try {
+      window.localStorage.setItem('synko.boardViewMode', viewMode);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [viewMode]);
+
+  useEffect(() => {
+    try {
       window.localStorage.setItem(DISPLAY_STORAGE_KEY, JSON.stringify(displayPrefs));
     } catch {
       // Ignore storage errors
@@ -219,20 +232,20 @@ export function ProjectTasksView({
     setSelectedMilestoneId(initialMilestoneId ?? '');
   }, [initialMilestoneId, projectId]);
 
-  const workspaceLabels = useQuery(api.api.tasks.listLabels, {
+  const workspaceLabels = useCachedQuery(api.api.tasks.listLabels, {
     organizationId,
     projectId,
   });
-  const projectCycles = useQuery(api.api.projects.listCycles, {
+  const projectCycles = useCachedQuery(api.api.projects.listCycles, {
     organizationId,
     projectId,
   });
-  const projectMilestones = useQuery(api.api.projects.listMilestones, {
+  const projectMilestones = useCachedQuery(api.api.projects.listMilestones, {
     organizationId,
     projectId,
   });
 
-  const taskData = useQuery(api.api.tasks.listByProject, {
+  const taskData = useCachedQuery(api.api.tasks.listByProject, {
     organizationId,
     projectId,
     ...(selectedStatuses.length > 0 ? { status: selectedStatuses } : {}),
@@ -321,12 +334,16 @@ export function ProjectTasksView({
       colTasks.length > 0 ? colTasks[colTasks.length - 1]!.position + 1000 : 1000;
     const taskIdToMove = dragTaskId;
     setDragTaskId(null);
-    await moveCard({
-      organizationId,
-      taskId: taskIdToMove,
-      status: targetStatus,
-      position: tailPos,
-    });
+    try {
+      await moveCard({
+        organizationId,
+        taskId: taskIdToMove,
+        status: targetStatus,
+        position: tailPos,
+      });
+    } catch (err) {
+      toast.error('Could not move task', formatConvexError(err, 'Permission denied or network error.'));
+    }
   };
 
   const handleInlineCreate = async (e: FormEvent, status: CreatableStatus) => {
@@ -343,6 +360,8 @@ export function ProjectTasksView({
         priority: 'medium',
       });
       setInlineTitle('');
+    } catch (err) {
+      toast.error('Could not create task', formatConvexError(err, 'Failed to create task.'));
     } finally {
       setInlineSaving(false);
     }
@@ -487,35 +506,6 @@ export function ProjectTasksView({
                 </Flex>
 
                 <VStack align="stretch" gap="10px">
-                  <Box>
-                    <Text fontSize="11px" color="fg.muted" mb="5px">
-                      STATUS
-                    </Text>
-                    <Flex gap="5px" wrap="wrap">
-                      {BOARD_COLUMNS.map((col) => {
-                        const active = selectedStatuses.includes(col.status);
-                        return (
-                          <Button
-                            key={col.status}
-                            size="xs"
-                            h="24px"
-                            px="7px"
-                            fontWeight={active ? '600' : '500'}
-                            bg={active ? col.pillBg : 'bg.input'}
-                            color={active ? col.pillColor : 'fg.secondary'}
-                            border="1px solid"
-                            borderColor={active ? col.pillBorder : 'border.subtle'}
-                            _hover={{ bg: active ? col.pillBg : 'bg.surface.hover' }}
-                            onClick={() => toggleStatusFilter(col.status)}
-                          >
-                            <StatusIcon status={col.status} size={11} />
-                            {col.label}
-                          </Button>
-                        );
-                      })}
-                    </Flex>
-                  </Box>
-
                   <Box>
                     <Text fontSize="11px" color="fg.muted" mb="5px">
                       TYPE
@@ -668,7 +658,7 @@ export function ProjectTasksView({
             gap="7px"
             w={{ base: '150px', lg: '200px' }}
           >
-            <MagnifyingGlass size={14} color="#71747F" />
+            <MagnifyingGlass size={14} color="var(--chakra-colors-fg-muted)" />
             <Input
               variant="subtle"
               bg="transparent"
@@ -819,14 +809,6 @@ export function ProjectTasksView({
               </Text>
             </HStack>
           )}
-
-          <MemberPresenceStrip
-            organizationId={organizationId}
-            projectId={projectId}
-            lastUpdatedAt={lastUpdatedAt}
-            canInvite={canInvite}
-            onInviteClick={onInviteClick}
-          />
         </HStack>
       </Flex>
 

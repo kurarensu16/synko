@@ -13,9 +13,12 @@ import {
   ShieldCheck,
   Trash,
 } from '@phosphor-icons/react';
-import { useMutation, useQuery } from 'convex/react';
-import { useState, type FormEvent } from 'react';
+import { useMutation } from 'convex/react';
+import { useEffect, useState, type FormEvent } from 'react';
+import { ConfirmDialog } from '../../components/ConfirmDialog';
+import { useToast } from '../../components/ToastProvider';
 import { formatConvexError, nativeSelectStyle } from '../../lib/format';
+import { useCachedQuery } from '../../lib/queryCache';
 import { MemberWorkloadStrip } from './MemberWorkloadStrip';
 import { MilestoneReleaseModal } from './MilestoneReleaseModal';
 import { ProjectRoadmapView } from './ProjectRoadmapView';
@@ -23,6 +26,7 @@ import { ProjectRoadmapView } from './ProjectRoadmapView';
 interface ProjectPlanningViewProps {
   organizationId: Id<'organizations'>;
   projectId: Id<'projects'>;
+  canWrite?: boolean;
   canDelete: boolean;
   onOpenBoardForCycle: (cycleId: Id<'cycles'>) => void;
   onOpenBoardForMilestone: (milestoneId: Id<'milestones'>) => void;
@@ -38,15 +42,24 @@ function isoDateOffset(daysFromToday: number): string {
 export function ProjectPlanningView({
   organizationId,
   projectId,
+  canWrite = true,
   canDelete,
   onOpenBoardForCycle,
   onOpenBoardForMilestone,
   onOpenTask,
   onOpenDocument,
 }: ProjectPlanningViewProps) {
+  const toast = useToast();
   const [subTab, setSubTab] = useState<'cycles' | 'milestones' | 'roadmap'>('cycles');
-  const cycles = useQuery(api.api.projects.listCycles, { organizationId, projectId });
-  const milestones = useQuery(api.api.projects.listMilestones, { organizationId, projectId });
+  const cycles = useCachedQuery(api.api.projects.listCycles, { organizationId, projectId });
+  const milestones = useCachedQuery(api.api.projects.listMilestones, { organizationId, projectId });
+
+  const [pendingDelete, setPendingDelete] = useState<{
+    kind: 'cycle' | 'milestone';
+    id: string;
+    name: string;
+  } | null>(null);
+  const [deleting, setDeleting] = useState(false);
 
   const createCycle = useMutation(api.api.projects.createCycle);
   const updateCycle = useMutation(api.api.projects.updateCycle);
@@ -72,6 +85,18 @@ export function ProjectPlanningView({
 
   // Milestone Release Readiness & Changelog modal
   const [releaseMilestoneId, setReleaseMilestoneId] = useState<Id<'milestones'> | null>(null);
+
+  useEffect(() => {
+    if (!completingCycleId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setCompletingCycleId(null);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [completingCycleId]);
 
   // New Milestone form state
   const [showMilestoneForm, setShowMilestoneForm] = useState(false);
@@ -458,7 +483,7 @@ export function ProjectPlanningView({
                       {Math.round(c.taskCounts.completionRate * 100)}% ({c.taskCounts.done}/
                       {c.taskCounts.total})
                     </Text>
-                    {c.status === 'upcoming' ? (
+                    {canWrite && c.status === 'upcoming' ? (
                       <Button
                         size="xs"
                         variant="outline"
@@ -467,7 +492,12 @@ export function ProjectPlanningView({
                             organizationId,
                             cycleId: c.id,
                             status: 'active',
-                          })
+                          }).catch((err) =>
+                            toast.error(
+                              'Update failed',
+                              formatConvexError(err, 'Could not start cycle.'),
+                            ),
+                          )
                         }
                       >
                         <Play size={12} />
@@ -488,7 +518,9 @@ export function ProjectPlanningView({
                         variant="ghost"
                         color="danger.fg"
                         _hover={{ bg: 'danger.bg' }}
-                        onClick={() => void deleteCycle({ organizationId, cycleId: c.id })}
+                        onClick={() =>
+                          setPendingDelete({ kind: 'cycle', id: c.id, name: c.name })
+                        }
                       >
                         <Trash size={12} />
                       </Button>
@@ -643,6 +675,7 @@ export function ProjectPlanningView({
                           <ShieldCheck size={13} />
                           Release Check
                         </Button>
+                        {canWrite ? (
                         <Button
                           size="xs"
                           variant="outline"
@@ -651,12 +684,18 @@ export function ProjectPlanningView({
                               organizationId,
                               milestoneId: m.id,
                               status: m.status === 'completed' ? 'open' : 'completed',
-                            })
+                            }).catch((err) =>
+                              toast.error(
+                                'Update failed',
+                                formatConvexError(err, 'Could not update milestone.'),
+                              ),
+                            )
                           }
                         >
                           <CheckCircle size={13} />
                           {m.status === 'completed' ? 'Reopen' : 'Complete'}
                         </Button>
+                        ) : null}
                         <Button
                           size="xs"
                           variant="ghost"
@@ -672,7 +711,7 @@ export function ProjectPlanningView({
                             color="danger.fg"
                             _hover={{ bg: 'danger.bg' }}
                             onClick={() =>
-                              void deleteMilestone({ organizationId, milestoneId: m.id })
+                              setPendingDelete({ kind: 'milestone', id: m.id, name: m.name })
                             }
                           >
                             <Trash size={12} />
@@ -784,6 +823,40 @@ export function ProjectPlanningView({
         onClose={() => setReleaseMilestoneId(null)}
         onOpenTask={onOpenTask}
         onOpenDocument={onOpenDocument}
+      />
+
+      <ConfirmDialog
+        open={Boolean(pendingDelete)}
+        title={`Delete ${pendingDelete?.kind === 'cycle' ? 'Cycle' : 'Milestone'} “${pendingDelete?.name ?? ''}”?`}
+        description="Assigned tasks will stay on your board and simply be unlinked from this item."
+        confirmLabel="Delete"
+        tone="danger"
+        busy={deleting}
+        onCancel={() => setPendingDelete(null)}
+        onConfirm={async () => {
+          if (!pendingDelete) return;
+          setDeleting(true);
+          try {
+            if (pendingDelete.kind === 'cycle') {
+              await deleteCycle({
+                organizationId,
+                cycleId: pendingDelete.id as Id<'cycles'>,
+              });
+              toast.success('Cycle deleted');
+            } else {
+              await deleteMilestone({
+                organizationId,
+                milestoneId: pendingDelete.id as Id<'milestones'>,
+              });
+              toast.success('Milestone deleted');
+            }
+            setPendingDelete(null);
+          } catch (err) {
+            toast.error('Delete failed', formatConvexError(err, 'Permission denied.'));
+          } finally {
+            setDeleting(false);
+          }
+        }}
       />
     </Box>
   );
