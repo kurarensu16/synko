@@ -16,9 +16,12 @@ export async function addDependencyDomain(
   serviceCtx: ServiceContext,
   input: { taskRef: string; dependsOnTaskRef: string },
 ) {
-  assertPermission(serviceCtx, { minRole: 'member', scope: 'tasks:write' });
-
   const task = await resolveTaskRef(ctx, serviceCtx, input.taskRef);
+  assertPermission(serviceCtx, {
+    minRole: 'member',
+    scope: 'tasks:write',
+    projectId: task.projectId,
+  });
   const prerequisite = await resolveTaskRef(ctx, serviceCtx, input.dependsOnTaskRef);
 
   if (task._id === prerequisite._id) {
@@ -102,10 +105,17 @@ export async function removeDependencyDomain(
   serviceCtx: ServiceContext,
   input: { taskRef: string; dependsOnTaskRef: string },
 ) {
-  assertPermission(serviceCtx, { minRole: 'member', scope: 'tasks:write' });
-
   const task = await resolveTaskRef(ctx, serviceCtx, input.taskRef);
+  assertPermission(serviceCtx, {
+    minRole: 'member',
+    scope: 'tasks:write',
+    projectId: task.projectId,
+  });
   const prerequisite = await resolveTaskRef(ctx, serviceCtx, input.dependsOnTaskRef);
+
+  if (task.projectId !== prerequisite.projectId) {
+    throw appError('NOT_FOUND', 'Dependency link not found.');
+  }
 
   const existing = await ctx.db
     .query('taskDependencies')

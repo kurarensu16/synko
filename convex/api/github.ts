@@ -124,6 +124,14 @@ export const connectRepository = action({
         organizationId: serviceCtx.organizationId,
         role: serviceCtx.role,
         actorType: serviceCtx.actorType,
+        ...(serviceCtx.allowedProjectIds !== undefined
+          ? {
+              allowedProjectIds: serviceCtx.allowedProjectIds
+                ? [...serviceCtx.allowedProjectIds]
+                : null,
+            }
+          : {}),
+        ...(serviceCtx.projectRoles ? { projectRoles: { ...serviceCtx.projectRoles } } : {}),
       },
       projectId: args.projectId,
       installationDocId: args.installationDocId,

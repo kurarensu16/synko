@@ -29,26 +29,61 @@ import {
 } from '@phosphor-icons/react';
 import type { OrgRole } from '@synko/shared';
 import { useConvexAuth, useMutation, useQuery } from 'convex/react';
-import { useEffect, useMemo, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useState } from 'react';
 import { AppErrorBoundary } from './components/AppErrorBoundary';
 import { CommandPalette, type CommandItem } from './components/CommandPalette';
 import { NotificationsPopover } from './components/NotificationsPopover';
-import { ActivityFeedView } from './features/activity/ActivityFeedView';
 import { AuthScreen } from './features/auth/AuthScreen';
-import { ProjectDocumentsView } from './features/documents/ProjectDocumentsView';
-import { ProjectDevelopmentView } from './features/github/ProjectDevelopmentView';
-import { InboxView } from './features/inbox/InboxView';
-import { ProjectOverview } from './features/overview/ProjectOverview';
 import { WorkspaceOverview } from './features/overview/WorkspaceOverview';
-import { ProjectPlanningView } from './features/planning/ProjectPlanningView';
-import { SettingsView } from './features/settings/SettingsView';
-import { ProjectSettingsView } from './features/settings/ProjectSettingsView';
-import { AgentDraftsView } from './features/tasks/AgentDraftsView';
-import { MyTasksView } from './features/tasks/MyTasksView';
-import { ProjectCalendarView } from './features/tasks/ProjectCalendarView';
-import { ProjectTasksView } from './features/tasks/ProjectTasksView';
-import { TaskDetailDrawer } from './features/tasks/TaskDetailDrawer';
 import { formatConvexError } from './lib/format';
+
+const ActivityFeedView = lazy(() =>
+  import('./features/activity/ActivityFeedView').then((m) => ({ default: m.ActivityFeedView })),
+);
+const ProjectDocumentsView = lazy(() =>
+  import('./features/documents/ProjectDocumentsView').then((m) => ({
+    default: m.ProjectDocumentsView,
+  })),
+);
+const ProjectDevelopmentView = lazy(() =>
+  import('./features/github/ProjectDevelopmentView').then((m) => ({
+    default: m.ProjectDevelopmentView,
+  })),
+);
+const InboxView = lazy(() =>
+  import('./features/inbox/InboxView').then((m) => ({ default: m.InboxView })),
+);
+const ProjectOverview = lazy(() =>
+  import('./features/overview/ProjectOverview').then((m) => ({ default: m.ProjectOverview })),
+);
+const ProjectPlanningView = lazy(() =>
+  import('./features/planning/ProjectPlanningView').then((m) => ({
+    default: m.ProjectPlanningView,
+  })),
+);
+const SettingsView = lazy(() =>
+  import('./features/settings/SettingsView').then((m) => ({ default: m.SettingsView })),
+);
+const ProjectSettingsView = lazy(() =>
+  import('./features/settings/ProjectSettingsView').then((m) => ({
+    default: m.ProjectSettingsView,
+  })),
+);
+const AgentDraftsView = lazy(() =>
+  import('./features/tasks/AgentDraftsView').then((m) => ({ default: m.AgentDraftsView })),
+);
+const MyTasksView = lazy(() =>
+  import('./features/tasks/MyTasksView').then((m) => ({ default: m.MyTasksView })),
+);
+const ProjectCalendarView = lazy(() =>
+  import('./features/tasks/ProjectCalendarView').then((m) => ({ default: m.ProjectCalendarView })),
+);
+const ProjectTasksView = lazy(() =>
+  import('./features/tasks/ProjectTasksView').then((m) => ({ default: m.ProjectTasksView })),
+);
+const TaskDetailDrawer = lazy(() =>
+  import('./features/tasks/TaskDetailDrawer').then((m) => ({ default: m.TaskDetailDrawer })),
+);
 import { QueryCacheProvider } from './lib/queryCache';
 import {
   loadInitialRoute,
@@ -1023,6 +1058,15 @@ function AuthenticatedWorkbench() {
               setView({ kind: 'workspace-projects' });
             }}
           >
+          <Suspense
+            fallback={
+              <Flex flex="1" align="center" justify="center" p="32px">
+                <Text fontFamily="mono" fontSize="12px" color="fg.muted">
+                  Loading view…
+                </Text>
+              </Flex>
+            }
+          >
           {view.kind === 'workspace-projects' ? (
             <WorkspaceOverview
               organizationId={activeOrg.id}
@@ -1201,24 +1245,29 @@ function AuthenticatedWorkbench() {
               onOpenTask={(key) => setOpenTaskRef(key)}
             />
           )}
+          </Suspense>
           </AppErrorBoundary>
         </Flex>
       </Flex>
 
-      <TaskDetailDrawer
-        organizationId={activeOrg.id}
-        taskRef={openTaskRef}
-        canWrite={(activeProject?.myRole ?? activeOrg.role) !== 'viewer'}
-        canDelete={
-          (activeProject?.myRole ?? activeOrg.role) === 'owner' ||
-          (activeProject?.myRole ?? activeOrg.role) === 'admin'
-        }
-        onClose={() => setOpenTaskRef(null)}
-        onOpenTask={(key) => setOpenTaskRef(key)}
-        onOpenDocument={(projectId, docId) =>
-          setView({ kind: 'project', projectId, tab: 'documents', docId })
-        }
-      />
+      {openTaskRef ? (
+        <Suspense fallback={null}>
+          <TaskDetailDrawer
+            organizationId={activeOrg.id}
+            taskRef={openTaskRef}
+            canWrite={(activeProject?.myRole ?? activeOrg.role) !== 'viewer'}
+            canDelete={
+              (activeProject?.myRole ?? activeOrg.role) === 'owner' ||
+              (activeProject?.myRole ?? activeOrg.role) === 'admin'
+            }
+            onClose={() => setOpenTaskRef(null)}
+            onOpenTask={(key) => setOpenTaskRef(key)}
+            onOpenDocument={(projectId, docId) =>
+              setView({ kind: 'project', projectId, tab: 'documents', docId })
+            }
+          />
+        </Suspense>
+      ) : null}
 
       <CommandPalette
         open={paletteOpen}

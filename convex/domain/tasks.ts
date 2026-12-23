@@ -930,8 +930,12 @@ export async function updateTaskDomain(
     labels?: string[];
   },
 ) {
-  assertPermission(serviceCtx, { minRole: 'member', scope: 'tasks:write' });
   const task = await resolveTaskRef(ctx, serviceCtx, input.taskRef);
+  assertPermission(serviceCtx, {
+    minRole: 'member',
+    scope: 'tasks:write',
+    projectId: task.projectId,
+  });
 
   if (
     serviceCtx.actorType === 'agent' &&
@@ -1142,8 +1146,8 @@ export async function deleteTaskDomain(
   if (serviceCtx.actorType === 'agent') {
     throw appError('FORBIDDEN', 'Task deletion is not permitted for MCP agents.');
   }
-  assertPermission(serviceCtx, { minRole: 'admin' });
   const task = await resolveTaskRef(ctx, serviceCtx, taskRef);
+  assertPermission(serviceCtx, { minRole: 'admin', projectId: task.projectId });
 
   const [depsA, depsB, links, docLinks, comments, labelJoins, childSubtasks] = await Promise.all([
     ctx.db
@@ -1464,7 +1468,6 @@ export async function updateTaskChecklistDomain(
     checklist: TaskChecklistItemInput[];
   },
 ) {
-  assertPermission(serviceCtx, { minRole: 'member', scope: 'tasks:write' });
   const task = await resolveTaskRef(ctx, serviceCtx, input.taskRef);
   assertPermission(serviceCtx, {
     minRole: 'member',

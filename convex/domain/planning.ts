@@ -148,7 +148,6 @@ export async function updateMilestoneDomain(
     status?: MilestoneStatus;
   },
 ) {
-  assertPermission(serviceCtx, { minRole: 'member', scope: 'projects:write' });
   const milestone = assertOrgOwnership(
     await ctx.db.get(input.milestoneId),
     serviceCtx,
@@ -205,12 +204,12 @@ export async function deleteMilestoneDomain(
   if (serviceCtx.actorType === 'agent') {
     throw appError('FORBIDDEN', 'Milestone deletion is not permitted for MCP agents.');
   }
-  assertPermission(serviceCtx, { minRole: 'admin' });
   const milestone = assertOrgOwnership(
     await ctx.db.get(input.milestoneId),
     serviceCtx,
     'Milestone',
   );
+  assertPermission(serviceCtx, { minRole: 'admin', projectId: milestone.projectId });
 
   const tasks = await ctx.db
     .query('tasks')
@@ -399,7 +398,6 @@ export async function updateCycleDomain(
     status?: CycleStatus;
   },
 ) {
-  assertPermission(serviceCtx, { minRole: 'member', scope: 'projects:write' });
   const cycle = assertOrgOwnership(await ctx.db.get(input.cycleId), serviceCtx, 'Cycle');
   assertPermission(serviceCtx, {
     minRole: 'member',
@@ -467,7 +465,6 @@ export async function completeCycleDomain(
     carryOverToCycleId?: Id<'cycles'>;
   },
 ) {
-  assertPermission(serviceCtx, { minRole: 'member', scope: 'projects:write' });
   const cycle = assertOrgOwnership(await ctx.db.get(input.cycleId), serviceCtx, 'Cycle');
   assertPermission(serviceCtx, {
     minRole: 'member',
@@ -536,8 +533,8 @@ export async function deleteCycleDomain(
   if (serviceCtx.actorType === 'agent') {
     throw appError('FORBIDDEN', 'Cycle deletion is not permitted for MCP agents.');
   }
-  assertPermission(serviceCtx, { minRole: 'admin' });
   const cycle = assertOrgOwnership(await ctx.db.get(input.cycleId), serviceCtx, 'Cycle');
+  assertPermission(serviceCtx, { minRole: 'admin', projectId: cycle.projectId });
 
   const tasks = await ctx.db
     .query('tasks')

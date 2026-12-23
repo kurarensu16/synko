@@ -338,7 +338,8 @@ export default defineSchema({
     .index('by_project', ['projectId'])
     .index('by_project_repo', ['projectId', 'githubRepoId'])
     .index('by_github_repo_active', ['githubRepoId', 'isActive'])
-    .index('by_org_fullname', ['organizationId', 'fullName']),
+    .index('by_org_fullname', ['organizationId', 'fullName'])
+    .index('by_installation', ['installationDocId']),
 
   githubPullRequests: defineTable({
     organizationId: v.id('organizations'),

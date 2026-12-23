@@ -493,9 +493,12 @@ export async function restoreDocumentVersionDomain(
   serviceCtx: ServiceContext,
   input: { documentId: Id<'documents'>; versionNumber: number },
 ) {
-  assertPermission(serviceCtx, { minRole: 'member', scope: 'documents:write' });
   const doc = assertOrgOwnership(await ctx.db.get(input.documentId), serviceCtx, 'Document');
-  assertProjectAccess(serviceCtx, doc.projectId);
+  assertPermission(serviceCtx, {
+    minRole: 'member',
+    scope: 'documents:write',
+    projectId: doc.projectId,
+  });
 
   const targetVersion = await ctx.db
     .query('documentVersions')
@@ -526,9 +529,8 @@ export async function deleteDocumentDomain(
   if (serviceCtx.actorType === 'agent') {
     throw appError('FORBIDDEN', 'Document deletion is not permitted for MCP agents.');
   }
-  assertPermission(serviceCtx, { minRole: 'admin' });
   const doc = assertOrgOwnership(await ctx.db.get(documentId), serviceCtx, 'Document');
-  assertProjectAccess(serviceCtx, doc.projectId);
+  assertPermission(serviceCtx, { minRole: 'admin', projectId: doc.projectId });
 
   const [versions, taskLinks] = await Promise.all([
     ctx.db
@@ -568,8 +570,12 @@ export async function linkTaskDocumentDomain(
     documentId: Id<'documents'>;
   },
 ) {
-  assertPermission(serviceCtx, { minRole: 'member', scope: 'tasks:write' });
   const task = await resolveTaskRef(ctx, serviceCtx, input.taskRef);
+  assertPermission(serviceCtx, {
+    minRole: 'member',
+    scope: 'tasks:write',
+    projectId: task.projectId,
+  });
   const doc = assertOrgOwnership(await ctx.db.get(input.documentId), serviceCtx, 'Document');
   assertProjectAccess(serviceCtx, doc.projectId);
 

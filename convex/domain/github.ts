@@ -177,9 +177,12 @@ export async function disconnectRepositoryDomain(
   serviceCtx: ServiceContext,
   repoId: Id<'githubRepositories'>,
 ) {
-  assertPermission(serviceCtx, { minRole: 'admin', scope: 'github:write' });
   const repo = assertOrgOwnership(await ctx.db.get(repoId), serviceCtx, 'Repository');
-  assertProjectAccess(serviceCtx, repo.projectId);
+  assertPermission(serviceCtx, {
+    minRole: 'admin',
+    scope: 'github:write',
+    projectId: repo.projectId,
+  });
 
   await ctx.db.patch(repo._id, { isActive: false });
   await recordActivity(ctx, serviceCtx, {
@@ -209,6 +212,17 @@ export async function listProjectPullRequestsDomain(
     projectId: input.projectId,
   });
   assertOrgOwnership(await ctx.db.get(input.projectId), serviceCtx, 'Project');
+
+  if (input.repositoryId) {
+    const repo = assertOrgOwnership(
+      await ctx.db.get(input.repositoryId),
+      serviceCtx,
+      'Repository',
+    );
+    if (repo.projectId !== input.projectId) {
+      throw appError('NOT_FOUND', 'Repository not found.');
+    }
+  }
 
   const limit = Math.min(Math.max(input.limit ?? 50, 1), 100);
   const prs = input.repositoryId
@@ -296,6 +310,17 @@ export async function listProjectCommitsDomain(
   });
   assertOrgOwnership(await ctx.db.get(input.projectId), serviceCtx, 'Project');
 
+  if (input.repositoryId) {
+    const repo = assertOrgOwnership(
+      await ctx.db.get(input.repositoryId),
+      serviceCtx,
+      'Repository',
+    );
+    if (repo.projectId !== input.projectId) {
+      throw appError('NOT_FOUND', 'Repository not found.');
+    }
+  }
+
   const limit = Math.min(Math.max(input.limit ?? 30, 1), 100);
   const commits = input.repositoryId
     ? await ctx.db
@@ -341,8 +366,12 @@ export async function linkPullRequestToTaskDomain(
     prNumber?: number;
   },
 ) {
-  assertPermission(serviceCtx, { minRole: 'member', scope: 'github:write' });
   const task = await resolveTaskRef(ctx, serviceCtx, input.taskRef);
+  assertPermission(serviceCtx, {
+    minRole: 'member',
+    scope: 'github:write',
+    projectId: task.projectId,
+  });
 
   let pr = null;
   if (input.pullRequestId) {
@@ -427,9 +456,12 @@ export async function unlinkGithubLinkDomain(
   serviceCtx: ServiceContext,
   linkId: Id<'taskGithubLinks'>,
 ) {
-  assertPermission(serviceCtx, { minRole: 'member', scope: 'github:write' });
   const link = assertOrgOwnership(await ctx.db.get(linkId), serviceCtx, 'GitHub link');
-  assertProjectAccess(serviceCtx, link.projectId);
+  assertPermission(serviceCtx, {
+    minRole: 'member',
+    scope: 'github:write',
+    projectId: link.projectId,
+  });
 
   await ctx.db.delete(link._id);
   await recordActivity(ctx, serviceCtx, {
@@ -713,7 +745,7 @@ export const processWebhookEventInternal = internalMutation({
         if (inst) {
           const allRepos = await ctx.db
             .query('githubRepositories')
-            .filter((q) => q.eq(q.field('installationDocId'), inst._id))
+            .withIndex('by_installation', (q) => q.eq('installationDocId', inst._id))
             .collect();
           for (const repo of allRepos) {
             await ctx.db.patch(repo._id, { isActive: false });

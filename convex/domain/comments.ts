@@ -3,7 +3,12 @@ import type { Id } from '../_generated/dataModel';
 import type { MutationCtx, QueryCtx } from '../_generated/server';
 import { recordActivity } from '../lib/activity';
 import { appError } from '../lib/errors';
-import { assertOrgOwnership, assertPermission, type ServiceContext } from '../lib/permissions';
+import {
+  assertOrgOwnership,
+  assertPermission,
+  getEffectiveRole,
+  type ServiceContext,
+} from '../lib/permissions';
 import { emitNotification } from './notifications';
 import { resolveTaskRef } from './tasks';
 
@@ -47,8 +52,12 @@ export async function addTaskCommentDomain(
     body: string;
   },
 ) {
-  assertPermission(serviceCtx, { minRole: 'member', scope: 'tasks:write' });
   const task = await resolveTaskRef(ctx, serviceCtx, input.taskRef);
+  assertPermission(serviceCtx, {
+    minRole: 'member',
+    scope: 'tasks:write',
+    projectId: task.projectId,
+  });
 
   const body = input.body.trim();
   if (!body || body.length > SECURITY_LIMITS.MAX_COMMENT_BODY_LENGTH) {
@@ -135,11 +144,11 @@ export async function deleteTaskCommentDomain(
   if (serviceCtx.actorType === 'agent') {
     throw appError('FORBIDDEN', 'Comment deletion is not permitted for MCP agents.');
   }
-  assertPermission(serviceCtx, { minRole: 'member' });
-
   const comment = assertOrgOwnership(await ctx.db.get(input.commentId), serviceCtx, 'Comment');
+  assertPermission(serviceCtx, { minRole: 'member', projectId: comment.projectId });
   const isAuthor = comment.authorProfileId === serviceCtx.profileId;
-  const isAdmin = serviceCtx.role === 'admin' || serviceCtx.role === 'owner';
+  const effectiveRole = getEffectiveRole(serviceCtx, comment.projectId);
+  const isAdmin = effectiveRole === 'admin' || effectiveRole === 'owner';
   if (!isAuthor && !isAdmin) {
     throw appError('FORBIDDEN', 'You can only delete your own comments unless you are an admin.');
   }

@@ -13,6 +13,7 @@
     "typecheck": "turbo run typecheck && tsc --noEmit -p convex/tsconfig.json",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:e2e": "playwright test",
     "mcp:stdio": "pnpm --filter @synko/mcp-stdio start"
   },
   "dependencies": {
@@ -24,6 +25,7 @@
   },
   "devDependencies": {
     "@edge-runtime/vm": "^5.0.0",
+    "@playwright/test": "^1.66.1",
     "@types/node": "^22.13.0",
     "convex-test": "^0.0.76",
     "turbo": "^2.4.0",

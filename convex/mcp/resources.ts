@@ -58,6 +58,7 @@ function serializeServiceCtx(ctx: ServiceContext) {
     ...(ctx.allowedProjectIds !== undefined
       ? { allowedProjectIds: ctx.allowedProjectIds ? [...ctx.allowedProjectIds] : null }
       : {}),
+    ...(ctx.projectRoles ? { projectRoles: { ...ctx.projectRoles } } : {}),
   };
 }
 

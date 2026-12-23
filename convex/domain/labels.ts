@@ -158,8 +158,12 @@ export async function updateLabelDomain(
     color?: string;
   },
 ) {
-  assertPermission(serviceCtx, { minRole: 'member', scope: 'tasks:write' });
   const label = assertOrgOwnership(await ctx.db.get(input.labelId), serviceCtx, 'Label');
+  assertPermission(serviceCtx, {
+    minRole: 'member',
+    scope: 'tasks:write',
+    ...(label.projectId ? { projectId: label.projectId } : {}),
+  });
 
   const patch: Record<string, unknown> = {};
   if (input.name !== undefined) {
@@ -210,8 +214,11 @@ export async function deleteLabelDomain(
   if (serviceCtx.actorType === 'agent') {
     throw appError('FORBIDDEN', 'Label deletion is not permitted for MCP agents.');
   }
-  assertPermission(serviceCtx, { minRole: 'admin' });
   const label = assertOrgOwnership(await ctx.db.get(input.labelId), serviceCtx, 'Label');
+  assertPermission(serviceCtx, {
+    minRole: 'admin',
+    ...(label.projectId ? { projectId: label.projectId } : {}),
+  });
 
   const joins = await ctx.db
     .query('taskLabels')
@@ -232,8 +239,12 @@ export async function toggleTaskLabelDomain(
     action: 'add' | 'remove';
   },
 ) {
-  assertPermission(serviceCtx, { minRole: 'member', scope: 'tasks:write' });
   const task = await resolveTaskRef(ctx, serviceCtx, input.taskRef);
+  assertPermission(serviceCtx, {
+    minRole: 'member',
+    scope: 'tasks:write',
+    projectId: task.projectId,
+  });
   const label = assertOrgOwnership(await ctx.db.get(input.labelId), serviceCtx, 'Label');
   if (label.projectId && label.projectId !== task.projectId) {
     throw appError('VALIDATION_ERROR', 'Label does not belong to this project.');

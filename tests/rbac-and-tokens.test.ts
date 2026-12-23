@@ -9,7 +9,10 @@ import {
   updateMemberRoleDomain,
 } from '../convex/domain/organizations';
 import { deleteProjectDomain } from '../convex/domain/projects';
-import { deleteTaskDomain } from '../convex/domain/tasks';
+import {
+  deleteTaskDomain,
+  createTaskDomain,
+} from '../convex/domain/tasks';
 import { generateMcpToken } from '../convex/lib/crypto';
 import { isAppError } from '../convex/lib/errors';
 import { postMcpRpc, seedTwoTenantFixture } from './helpers/securityFixture';
@@ -147,8 +150,12 @@ describe('Exhaustive RBAC Matrix, Token Caps, Expiry & HTTP Safeguards', () => {
       }
 
       // 5. Member cannot hard-delete a task
+      const createdTask = await createTaskDomain(ctx, ownerCtx, {
+        projectId: orgA.projectMainId,
+        title: 'Protected Task',
+      });
       try {
-        await deleteTaskDomain(ctx, memberCtx, 'PO-1');
+        await deleteTaskDomain(ctx, memberCtx, createdTask.task.key);
         expect.unreachable('Member should not delete task');
       } catch (err) {
         expect(isAppError(err) && err.data.code === 'FORBIDDEN').toBe(true);
